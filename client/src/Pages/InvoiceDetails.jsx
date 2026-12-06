@@ -185,7 +185,29 @@ function InvoiceDetails() {
       <div className="bg-white rounded-xl shadow-sm p-6 mb-6">
         <div className="flex flex-col md:flex-row justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold">{invoice.invoiceNumber}</h1>
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-3xl font-bold">{invoice.invoiceNumber}</h1>
+              {invoice.isPackageInvoice && invoice.packageId && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(
+                      `/packages/${
+                        typeof invoice.packageId === "object"
+                          ? invoice.packageId._id
+                          : invoice.packageId
+                      }`,
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                >
+                  Package Invoice:{" "}
+                  {invoice.packageSnapshot?.packageName ||
+                    invoice.packageSnapshot?.packageReference ||
+                    "View Package"}
+                </button>
+              )}
+            </div>
 
             <p className="text-gray-500 mt-1">Invoice Details</p>
           </div>
@@ -404,19 +426,44 @@ function InvoiceDetails() {
             </thead>
 
             <tbody>
-              {invoice.services?.map((service) => (
-                <tr key={service._id} className="border-b">
-                  <td className="py-4">{service.serviceName}</td>
+              {invoice.isPackageInvoice &&
+              Array.isArray(invoice.packageSnapshot?.services) &&
+              invoice.packageSnapshot.services.length > 0 ? (
+                invoice.packageSnapshot.services.map((service, idx) => (
+                  <tr key={service.serviceId || idx} className="border-b">
+                    <td className="py-4">
+                      <span className="font-medium text-slate-900">
+                        {service.serviceName}
+                      </span>
+                      {service.frequency && (
+                        <span className="ml-2 text-xs capitalize px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
+                          {service.frequency}
+                        </span>
+                      )}
+                    </td>
 
-                  <td className="py-4">
-                    {service.desc || "-"}
-                  </td>
+                    <td className="py-4">{service.desc || "-"}</td>
 
-                  <td className="py-4 text-right font-semibold">
-                    ₹{service.amount?.toLocaleString()}
-                  </td>
-                </tr>
-              ))}
+                    <td className="py-4 text-right text-slate-500 text-sm italic">
+                      Included in Package (₹{Number(invoice.subtotal || 0).toLocaleString()} total)
+                    </td>
+                  </tr>
+                ))
+              ) : (
+                invoice.services?.map((service) => (
+                  <tr key={service._id} className="border-b">
+                    <td className="py-4">{service.serviceName}</td>
+
+                    <td className="py-4">{service.desc || "-"}</td>
+
+                    <td className="py-4 text-right font-semibold">
+                      {service.amount !== null && service.amount !== undefined
+                        ? `₹${service.amount?.toLocaleString()}`
+                        : "-"}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

@@ -13,6 +13,7 @@ const documentSequenceSchema = new mongoose.Schema(
         "ATT_QUOTATION",
         "CONTRACT_RENEWAL",
         "ONE_TIME_JOB",
+        "PACKAGE",
       ],
       trim: true,
     },

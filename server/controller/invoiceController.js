@@ -8,7 +8,7 @@ import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
 
-const numberToWords = (amount) => {
+export const numberToWords = (amount) => {
   const ones = [
     "",
     "One",

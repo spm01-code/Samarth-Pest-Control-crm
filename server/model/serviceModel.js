@@ -269,6 +269,18 @@ const serviceSchema = new mongoose.Schema(
       default: "pending",
     },
 
+    packageId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Package",
+      default: null,
+      index: true,
+    },
+
+    packageMeta: {
+      packageReference: { type: String, trim: true, default: "" },
+      packageName: { type: String, trim: true, default: "" },
+    },
+
     importMeta: {
       batchId: { type: String, index: true },
       sourceJobNo: { type: String, trim: true },

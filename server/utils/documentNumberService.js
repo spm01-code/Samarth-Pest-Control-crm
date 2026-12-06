@@ -57,6 +57,13 @@ export const DOCUMENT_CONFIG = Object.freeze({
     padding: 2,
     order: "YEAR_THEN_SEQ",
   },
+  PACKAGE: {
+    type: "PACKAGE",
+    label: "Service Package",
+    prefix: "SPM/PKG/",
+    padding: 2,
+    order: "YEAR_THEN_SEQ",
+  },
 });
 
 /**
@@ -390,7 +397,7 @@ export const getAllDocumentPreviews = async (year) => {
  * Handles both 2-digit (01) and legacy 4-digit (0001) formatting.
  */
 export const syncExistingDocumentSequences = async (models = {}) => {
-  const { Invoice, Quotation, Renewal, Service } = models;
+  const { Invoice, Quotation, Renewal, Service, Package } = models;
   const results = {};
 
   const ensureMaxSeq = async (documentType, year, seq) => {
@@ -616,6 +623,19 @@ export const syncExistingDocumentSequences = async (models = {}) => {
       if (m2) {
         await ensureMaxSeq(docType, Number(m2[2]), Number(m2[1]));
         continue;
+      }
+    }
+  }
+
+  // 5. Packages (PACKAGE: SPM/PKG/YYYY/NN)
+  if (Package) {
+    const packages = await Package.find({}).select("packageReference");
+    for (const p of packages) {
+      if (!p.packageReference) continue;
+      const pRef = String(p.packageReference).trim();
+      const match = pRef.match(/SPM\/PKG\/(\d{4})\/(\d+)/i);
+      if (match) {
+        await ensureMaxSeq("PACKAGE", Number(match[1]), Number(match[2]));
       }
     }
   }

@@ -396,7 +396,15 @@ function Services({ isOneTimePage = false }) {
                 </td>
 
             <td className="p-3.5 font-medium text-slate-700">
-              <TooltipCell value={service.serviceName} maxWidth="max-w-[180px]" />
+              <div className="flex flex-col items-start gap-1">
+                <TooltipCell value={service.serviceName} maxWidth="max-w-[180px]" />
+                {(service.packageId?.packageReference ||
+                  service.packageMeta?.packageReference) && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200/80">
+                    Pkg: {service.packageId?.packageReference || service.packageMeta?.packageReference}
+                  </span>
+                )}
+              </div>
             </td>
 
             <td className="p-3.5 capitalize text-slate-600">

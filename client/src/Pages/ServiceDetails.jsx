@@ -34,6 +34,7 @@ import {
   HiOutlineXMark,
   HiOutlineTrash,
   HiOutlineCalendarDays,
+  HiOutlineArchiveBox,
 } from "react-icons/hi2";
 import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
@@ -436,6 +437,45 @@ function ServiceDetails() {
                 <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold font-mono bg-blue-50 text-blue-700 border border-blue-200">
                   Job No: {service.jobNo || service.customer?.jobNo || "-"}
                 </span>
+              )}
+              {(service.packageId || service.packageMeta?.packageReference) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetPkgId =
+                      typeof service.packageId === "object"
+                        ? service.packageId?._id
+                        : service.packageId;
+                    if (targetPkgId) {
+                      navigate(`/packages/${targetPkgId}`);
+                    }
+                  }}
+                  title={`Open Package: ${
+                    (typeof service.packageId === "object"
+                      ? service.packageId?.packageName
+                      : "") ||
+                    service.packageMeta?.packageName ||
+                    service.packageMeta?.packageReference ||
+                    ""
+                  }`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition cursor-pointer"
+                >
+                  <HiOutlineArchiveBox className="w-4 h-4" />
+                  <span>Part of Package</span>
+                  {(service.packageId?.packageReference ||
+                    service.packageMeta?.packageReference) && (
+                    <span className="font-mono text-[11px] bg-white/80 px-1.5 py-0.5 rounded border border-indigo-200/80">
+                      {service.packageId?.packageReference ||
+                        service.packageMeta?.packageReference}
+                    </span>
+                  )}
+                  {(service.packageId?.isArchived ||
+                    service.packageId?.status === "Archived") && (
+                    <span className="text-[10px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
+                      Archived
+                    </span>
+                  )}
+                </button>
               )}
             </div>
 
