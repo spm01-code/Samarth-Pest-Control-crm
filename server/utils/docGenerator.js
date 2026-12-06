@@ -1060,7 +1060,63 @@ export const buildCustomerData = (customer, documentSnapshot) => {
 // INVOICE SERVICES
 // ============================================================
 
+const formatPackageFrequencyLabel = (freq) => {
+  const map = {
+    "one-time": "One Time Job",
+    weekly: "Weekly",
+    "twice-a-week": "Twice a Week",
+    monthly: "Monthly",
+    "fourth-nightly": "Fortnightly",
+    quarterly: "Quarterly",
+    "half-yearly": "Half-Yearly",
+    "yearly-3-services": "Yearly (3 Services)",
+    yearly: "Yearly",
+  };
+  return map[String(freq || "").toLowerCase()] || freq || "";
+};
+
+const getPackageSnapshotServices = (invoice) => {
+  if (!invoice?.isPackageInvoice) return [];
+  const snapServices = invoice?.packageSnapshot?.services;
+  if (Array.isArray(snapServices) && snapServices.length > 0) {
+    return snapServices;
+  }
+  return Array.isArray(invoice?.services) ? invoice.services : [];
+};
+
 const buildInvoiceServices = (invoice) => {
+  const pkgServices = getPackageSnapshotServices(invoice);
+  if (invoice?.isPackageInvoice && pkgServices.length > 0) {
+    return pkgServices.map((service, index) => {
+      const freqLabel = formatPackageFrequencyLabel(service?.frequency);
+      const nameWithFreq = freqLabel
+        ? `${service?.serviceName || "Service"} (${freqLabel})`
+        : service?.serviceName || "Service";
+      const address = firstNonPlaceholderValue(
+        service?.address,
+        invoice?.premisesTreated,
+        invoice?.customer?.address,
+        "",
+      );
+
+      return {
+        serviceNumber: String(index + 1),
+        serviceName: nameWithFreq,
+        description: service?.desc || "",
+        amount: "",
+        paymentBasis: "",
+        serviceDate: formatDate(service?.serviceDate),
+        nextServiceDate: "",
+        address,
+        location: address,
+        frequency: freqLabel,
+        status: "",
+        premisesTreated: address,
+        treatmentType: service?.desc ? `${nameWithFreq} - ${service.desc}` : nameWithFreq,
+      };
+    });
+  }
+
   if (Array.isArray(invoice?.services) && invoice.services.length > 0) {
     return invoice.services.map((service, index) => {
       const premisesTreated = firstNonPlaceholderValue(
@@ -1130,6 +1186,33 @@ const buildInvoiceServices = (invoice) => {
 // ============================================================
 
 const buildInvoiceTreatments = (invoice) => {
+  const pkgServices = getPackageSnapshotServices(invoice);
+  if (invoice?.isPackageInvoice && pkgServices.length > 0) {
+    return pkgServices.map((service, index) => {
+      const freqLabel = formatPackageFrequencyLabel(service?.frequency);
+      const label = freqLabel
+        ? `${service?.serviceName || "Service"} (${freqLabel})`
+        : service?.serviceName || "Service";
+      return {
+        treatmentNumber: String(index + 1),
+        premisesTreated: firstNonPlaceholderValue(
+          invoice?.premisesTreated,
+          service?.address,
+          invoice?.customer?.address,
+          "",
+        ),
+        treatmentType: service?.desc ? `${label} - ${service.desc}` : label,
+        description: service?.desc || "",
+        amount: "",
+        paymentBasis: "",
+        serviceDate: formatDate(service?.serviceDate),
+        nextServiceDate: "",
+        frequency: freqLabel,
+        status: "",
+      };
+    });
+  }
+
   if (Array.isArray(invoice?.services) && invoice.services.length > 0) {
     return invoice.services.map((service, index) => ({
       treatmentNumber: String(index + 1),
@@ -1633,6 +1716,20 @@ export const generateInvoiceDocx = async (invoice) => {
       treatments,
 
       services,
+
+      ...(invoice?.isPackageInvoice && invoice?.packageSnapshot?.packageName
+        ? {
+            particularsIntro: `Being Charges for Package: ${invoice.packageSnapshot.packageName}${
+              invoice.packageSnapshot.packageReference
+                ? ` (${invoice.packageSnapshot.packageReference})`
+                : ""
+            }${
+              invoice.packageSnapshot.description
+                ? ` - ${invoice.packageSnapshot.description}`
+                : ""
+            }. Services included:`,
+          }
+        : {}),
     };
 
     // ------------------------------------------------------

@@ -10,6 +10,8 @@ import EditCustomerModal from "../Components/EditCustomerModel";
 import CreateServiceModal from "../Components/CreateServiceModel";
 import CreateInvoiceModal from "../Components/CreateInvoiceModel";
 import CreateQuotationModal from "../Components/CreateQuotationModel";
+import CreatePackageModal from "../Components/CreatePackageModal";
+import EditPackageModal from "../Components/EditPackageModal";
 
 import {
   fetchCustomerById,
@@ -21,6 +23,7 @@ import { fetchInvoices } from "../slices/invoiceSlice";
 import { fetchEmployees } from "../slices/employeeSlice";
 import { fetchCustomerQuotations } from "../slices/quotationSlice";
 import { fetchRenewals } from "../slices/renewalSlice";
+import { fetchCustomerPackages } from "../slices/packageSlice";
 import { FaArrowLeft } from "react-icons/fa";
 import {
   isMultiDateFrequency,
@@ -45,6 +48,8 @@ function CustomerProfile() {
 
   const [showEditModal, setShowEditModal] = useState(false);
   const [showServiceModal, setShowServiceModal] = useState(false);
+  const [showPackageModal, setShowPackageModal] = useState(false);
+  const [editingPackage, setEditingPackage] = useState(null);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [showQuotationModal, setShowQuotationModal] = useState(false);
   const [quotationType, setQuotationType] = useState("PC");
@@ -56,6 +61,7 @@ function CustomerProfile() {
   const invoiceState = useSelector((state) => state.invoice);
   const quotationState = useSelector((state) => state.quotation);
   const renewalState = useSelector((state) => state.renewal || {});
+  const packageState = useSelector((state) => state.package || {});
 
   const services = servicesState.services || [];
   const invoices = invoiceState.invoices || [];
@@ -63,6 +69,9 @@ function CustomerProfile() {
     ? quotationState.quotations
     : [];
   const renewals = Array.isArray(renewalState.renewals) ? renewalState.renewals : [];
+  const rawCustomerPackages = Array.isArray(packageState.customerPackages)
+    ? packageState.customerPackages
+    : [];
 
   useEffect(() => {
     dispatch(fetchCustomerById(id));
@@ -73,6 +82,7 @@ function CustomerProfile() {
     }
     dispatch(fetchCustomerQuotations(id));
     dispatch(fetchRenewals());
+    dispatch(fetchCustomerPackages(id));
   }, [dispatch, id, isAdmin]);
 
   const openTab = (tabName) => {
@@ -103,6 +113,10 @@ function CustomerProfile() {
 
   const customerRenewals = renewals.filter((renewal) => {
     return String(getCustomerId(renewal.customer)) === String(id);
+  });
+
+  const customerPackages = rawCustomerPackages.filter((pkg) => {
+    return String(getCustomerId(pkg.customer)) === String(id);
   });
 
   const getQuotationTotal = (quotation) => {
@@ -291,6 +305,17 @@ function CustomerProfile() {
           </button>
 
           <button
+            onClick={() => openTab("packages")}
+            className={`px-5 py-3 ${
+              activeTab === "packages"
+                ? "border-b-4 border-cyan-600 text-cyan-700 font-semibold"
+                : "text-gray-500"
+            }`}
+          >
+            Packages ({customerPackages.length})
+          </button>
+
+          <button
             onClick={() => openTab("renewals")}
             className={`px-5 py-3 ${
               activeTab === "renewals"
@@ -463,6 +488,129 @@ function CustomerProfile() {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {activeTab === "packages" && (
+            <div>
+              <div className="flex justify-between items-center mb-5">
+                <h2 className="text-xl font-semibold">Packages</h2>
+
+                <button
+                  type="button"
+                  onClick={() => setShowPackageModal(true)}
+                  className="bg-cyan-600 hover:bg-cyan-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition cursor-pointer"
+                >
+                  Add Package
+                </button>
+              </div>
+
+              {!packageState.customerPackagesLoading && customerPackages.length === 0 ? (
+                <div className="bg-slate-100 rounded-2xl p-8 text-center space-y-3">
+                  <p className="text-gray-500">
+                    No packages found for this customer.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowPackageModal(true)}
+                    className="inline-flex items-center px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-sm font-medium transition cursor-pointer"
+                  >
+                    Create First Package
+                  </button>
+                </div>
+              ) : (
+                <DataTable
+                  headers={[
+                    { key: "ref", label: "Package Ref", width: "16%" },
+                    { key: "name", label: "Package Name", width: "22%" },
+                    { key: "amount", label: "Package Amount", width: "14%" },
+                    { key: "services", label: "Services", width: "11%" },
+                    { key: "startDate", label: "Start Date", width: "12%" },
+                    { key: "endDate", label: "End Date", width: "11%" },
+                    { key: "status", label: "Status", width: "10%" },
+                    { key: "actions", label: "Actions", width: "14%" },
+                  ]}
+                  loading={packageState.customerPackagesLoading}
+                  error={packageState.customerPackagesError}
+                  emptyMessage="No packages found for this customer."
+                  minWidth="min-w-[850px]"
+                >
+                  {customerPackages.map((pkg) => {
+                    const serviceCount = Array.isArray(pkg.services)
+                      ? pkg.services.length
+                      : 0;
+                    const pkgStatusStyle =
+                      pkg.status === "Active"
+                        ? "bg-emerald-100 text-emerald-700"
+                        : pkg.status === "Completed"
+                        ? "bg-blue-100 text-blue-700"
+                        : pkg.status === "Cancelled"
+                        ? "bg-red-100 text-red-700"
+                        : pkg.status === "Archived"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-slate-100 text-slate-700";
+
+                    return (
+                      <tr
+                        key={pkg._id}
+                        onClick={() => navigate(`/packages/${pkg._id}`)}
+                        className="border-t border-slate-100 hover:bg-slate-50 transition cursor-pointer"
+                      >
+                        <td className="p-3.5">
+                          <span className="font-mono text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-md whitespace-nowrap">
+                            {pkg.packageReference || "-"}
+                          </span>
+                        </td>
+                        <td className="p-3.5 font-semibold text-slate-900">
+                          <TooltipCell value={pkg.packageName} maxWidth="max-w-[200px]" />
+                        </td>
+                        <td className="p-3.5 font-bold text-slate-900 whitespace-nowrap">
+                          ₹{Number(pkg.totalAmount || 0).toLocaleString("en-IN")}
+                        </td>
+                        <td className="p-3.5 text-slate-700 whitespace-nowrap">
+                          {serviceCount} {serviceCount === 1 ? "Service" : "Services"}
+                        </td>
+                        <td className="p-3.5 text-slate-700 whitespace-nowrap">
+                          {formatDate(pkg.startDate)}
+                        </td>
+                        <td className="p-3.5 text-slate-700 whitespace-nowrap">
+                          {pkg.endDate ? formatDate(pkg.endDate) : "-"}
+                        </td>
+                        <td className="p-3.5">
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${pkgStatusStyle}`}
+                          >
+                            {pkg.status}
+                          </span>
+                        </td>
+                        <td
+                          className="p-3.5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/packages/${pkg._id}`)}
+                              className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition"
+                            >
+                              View
+                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingPackage(pkg)}
+                                className="bg-slate-800 hover:bg-black text-white px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition"
+                              >
+                                Edit
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </DataTable>
+              )}
             </div>
           )}
 
@@ -709,6 +857,28 @@ function CustomerProfile() {
         initialCustomer={selectedCustomer}
         onCreated={() => dispatch(fetchCustomerQuotations(id))}
       />
+
+      {showPackageModal && (
+        <CreatePackageModal
+          initialCustomer={selectedCustomer}
+          onClose={() => setShowPackageModal(false)}
+          onCreated={() => {
+            dispatch(fetchCustomerPackages(id));
+            dispatch(fetchServices());
+          }}
+        />
+      )}
+
+      {editingPackage && (
+        <EditPackageModal
+          pkg={editingPackage}
+          onClose={() => setEditingPackage(null)}
+          onUpdated={() => {
+            dispatch(fetchCustomerPackages(id));
+            dispatch(fetchServices());
+          }}
+        />
+      )}
     </div>
   );
 }

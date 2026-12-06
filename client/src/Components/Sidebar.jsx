@@ -17,6 +17,7 @@ import {
   HiOutlineCog6Tooth,
   HiOutlineArrowUpTray,
   HiOutlineUser,
+  HiOutlineArchiveBox,
 } from "react-icons/hi2";
 import logo from "/logo.png";
 
@@ -28,6 +29,7 @@ const allSections = [
       { name: "Customers", path: "/", icon: HiOutlineUsers, end: true },
       { name: "Services", path: "/services", icon: HiOutlineWrenchScrewdriver },
       { name: "One Time Job", path: "/one-time-jobs", icon: HiOutlineClipboardDocumentCheck },
+      { name: "Packages", path: "/packages", icon: HiOutlineArchiveBox },
     ],
   },
   {

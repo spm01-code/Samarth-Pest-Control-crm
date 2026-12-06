@@ -301,6 +301,40 @@ const invoiceSchema = new mongoose.Schema(
     },
 
     // =====================
+    // Package Linkage & Immutable Snapshot
+    // =====================
+
+    packageId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Package",
+      default: null,
+      index: true,
+    },
+
+    isPackageInvoice: {
+      type: Boolean,
+      default: false,
+    },
+
+    packageSnapshot: {
+      packageReference: { type: String, trim: true, default: "" },
+      packageName: { type: String, trim: true, default: "" },
+      description: { type: String, trim: true, default: "" },
+      totalAmount: { type: Number, default: null },
+      services: [
+        {
+          serviceId: { type: mongoose.Schema.Types.ObjectId, ref: "Service" },
+          serviceName: { type: String, trim: true, default: "" },
+          frequency: { type: String, trim: true, default: "" },
+          desc: { type: String, trim: true, default: "" },
+          address: { type: String, trim: true, default: "" },
+          serviceDate: { type: Date, default: null },
+          jobNo: { type: String, trim: true, default: "" },
+        },
+      ],
+    },
+
+    // =====================
     // Audit
     // =====================
 

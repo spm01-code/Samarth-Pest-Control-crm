@@ -26,6 +26,7 @@ import templateRoutes from "./routes/templateRoute.js";
 import companySettingRoutes from "./routes/companySettingRoute.js";
 import importRoutes from "./routes/importRoute.js";
 import jobNumberRoutes from "./routes/jobNumberRoute.js";
+import packageRoutes from "./routes/packageRoute.js";
 
 const app = express();
 const PORT = process.env.PORT || 8000;
@@ -84,17 +85,19 @@ mongoose
       await migrateDatabaseIndexes(mongoose.connection.db);
       await syncJobNumberSequences();
 
-      const [Invoice, Quotation, Renewal, Service] = await Promise.all([
+      const [Invoice, Quotation, Renewal, Service, Package] = await Promise.all([
         import("./model/invoiceModel.js").then((m) => m.default),
         import("./model/quotationModel.js").then((m) => m.default),
         import("./model/renewalModel.js").then((m) => m.default),
         import("./model/serviceModel.js").then((m) => m.default),
+        import("./model/packageModel.js").then((m) => m.default),
       ]);
       await syncExistingDocumentSequences({
         Invoice,
         Quotation,
         Renewal,
         Service,
+        Package,
       });
     } catch (syncErr) {
       console.error("Initial sequence sync warning:", syncErr.message);
@@ -123,6 +126,7 @@ app.use("/api/invoices", authMiddleware, invoiceRoutes);
 app.use("/api/quotations", authMiddleware, quotationRoutes);
 app.use("/api/attendance", authMiddleware, attendanceRoutes);
 app.use("/api/renewals", authMiddleware, renewalRoutes);
+app.use("/api/packages", authMiddleware, packageRoutes);
 app.use("/api/templates", templateRoutes);
 app.use("/api/company-settings", companySettingRoutes);
 app.use("/api/import", importRoutes);

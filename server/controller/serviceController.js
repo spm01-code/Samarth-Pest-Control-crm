@@ -138,7 +138,7 @@ export const recalculateServicePayments = (target, { forceLedgerSum = false } = 
   return target;
 };
 
-const ensureUpcomingDates = (service) => {
+export const ensureUpcomingDates = (service) => {
   if (!service) return service;
   const doc = service.toObject ? service.toObject() : { ...service };
   const { today } = getIndiaDateBoundaries();
@@ -353,280 +353,306 @@ export const syncServiceStatuses = async (serviceId) => {
   return { inspected: services.length, modified: bulkOps.length };
 };
 
+/**
+ * Core service creation helper shared by createService and Package creation.
+ * Supports optional Mongoose session for transactional multi-service creation.
+ */
+export const createServiceRecord = async (
+  rawPayload,
+  { customerDoc = null, user = null, session = null } = {},
+) => {
+  const createHttpError = (statusCode, message) => {
+    const err = new Error(message);
+    err.statusCode = statusCode;
+    return err;
+  };
+
+  const payload = { ...rawPayload };
+
+  if (payload.frequency) {
+    payload.frequency = normalizeFrequency(payload.frequency);
+  }
+
+  const parsedBasis = parsePaymentBasis(payload.paymentBasis);
+  if (!parsedBasis.valid) {
+    throw createHttpError(400, parsedBasis.error);
+  }
+  if (parsedBasis.value) {
+    payload.paymentBasis = parsedBasis.value;
+  } else {
+    delete payload.paymentBasis;
+  }
+
+  const isOneTime = payload.frequency === "one-time";
+  let existingCustomer = customerDoc || null;
+
+  // Resolve customer if ID is provided and not already passed
+  if (!existingCustomer && payload.customer && mongoose.Types.ObjectId.isValid(payload.customer)) {
+    const custQuery = Customer.findById(payload.customer);
+    if (session && typeof custQuery.session === "function") {
+      custQuery.session(session);
+    }
+    existingCustomer = await custQuery;
+    if (existingCustomer) {
+      payload.customer = existingCustomer._id;
+      if (!payload.customerName) {
+        payload.customerName =
+          existingCustomer.fullName || existingCustomer.companyName || "";
+      }
+    } else if (!isOneTime) {
+      throw createHttpError(404, "Customer not found");
+    } else {
+      delete payload.customer;
+    }
+  } else if (existingCustomer) {
+    payload.customer = existingCustomer._id;
+    if (!payload.customerName) {
+      payload.customerName =
+        existingCustomer.fullName || existingCustomer.companyName || "";
+    }
+  } else if (payload.customer === "" || !payload.customer) {
+    delete payload.customer;
+  } else if (!mongoose.Types.ObjectId.isValid(payload.customer)) {
+    delete payload.customer;
+  }
+
+  // Conditional Customer Validation
+  if (isOneTime) {
+    if (!payload.customerName || !String(payload.customerName).trim()) {
+      throw createHttpError(400, "Customer name is required for One Time services");
+    }
+    payload.customerName = String(payload.customerName).trim();
+  } else {
+    // Non-one-time services strictly require an existing customer
+    if (!payload.customer || !existingCustomer) {
+      throw createHttpError(400, "Customer is required for recurring services");
+    }
+  }
+
+  // Sanitize employee and operatorName fields
+  if (payload.operatorName) {
+    payload.operatorName = String(payload.operatorName).trim();
+  }
+  if (payload.employee && mongoose.Types.ObjectId.isValid(payload.employee)) {
+    const empQuery = Employee.findById(payload.employee);
+    if (session && typeof empQuery.session === "function") {
+      empQuery.session(session);
+    }
+    const emp = await empQuery;
+    if (emp && !payload.operatorName) {
+      payload.operatorName = emp.fullName;
+    } else if (!emp) {
+      delete payload.employee;
+    }
+  } else if (payload.employee && !mongoose.Types.ObjectId.isValid(payload.employee)) {
+    if (!payload.operatorName) {
+      payload.operatorName = String(payload.employee).trim();
+    }
+    delete payload.employee;
+  } else if (!payload.employee || payload.employee === "") {
+    delete payload.employee;
+  }
+
+  // Sanitize amount (Optional: null = undecided, 0 = confirmed ₹0, >0 = agreed amount)
+  const rawCreateAmount =
+    payload.amount !== undefined ? payload.amount : payload.totalAmount;
+  if (rawCreateAmount === undefined || rawCreateAmount === null || rawCreateAmount === "") {
+    payload.amount = null;
+    payload.totalAmount = null;
+  } else {
+    const parsedAmount = Number(rawCreateAmount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+      throw createHttpError(400, "Service amount must be a valid non-negative number");
+    }
+    payload.amount = parsedAmount;
+    payload.totalAmount = parsedAmount;
+  }
+
+  // Initialize payment tracking across ALL service types
+  const initialPaid = Number(payload.paidAmount || 0);
+  if (!Number.isFinite(initialPaid) || initialPaid < 0) {
+    throw createHttpError(400, "Paid amount must be a valid non-negative number");
+  }
+  if (payload.totalAmount !== null && initialPaid > payload.totalAmount) {
+    throw createHttpError(
+      400,
+      `Paid amount (₹${initialPaid}) cannot exceed total amount (₹${payload.totalAmount})`,
+    );
+  }
+
+  payload.paidAmount = initialPaid;
+  payload.balanceAmount =
+    payload.totalAmount !== null
+      ? Math.max(0, payload.totalAmount - initialPaid)
+      : null;
+  payload.paymentStatus =
+    payload.totalAmount !== null &&
+    payload.balanceAmount === 0 &&
+    payload.totalAmount > 0
+      ? "Paid"
+      : initialPaid > 0
+      ? "Partially Paid"
+      : "Unpaid";
+
+  if (
+    initialPaid > 0 &&
+    (!Array.isArray(payload.paymentHistory) || payload.paymentHistory.length === 0)
+  ) {
+    const recordedBy = user?._id;
+    const recordedByName = user?.name || "";
+    const balAfter = payload.balanceAmount ?? 0;
+    const now = new Date();
+    payload.paymentHistory = [
+      {
+        receivedAmount: initialPaid,
+        amount: initialPaid,
+        date: now,
+        paymentDate: now,
+        mode: payload.paymentMethod || "Cash",
+        paymentMode: payload.paymentMethod || "Cash",
+        balance: balAfter,
+        balanceAfter: balAfter,
+        remark: "Initial Payment",
+        note: "Initial Payment",
+        ...(recordedBy ? { recordedBy } : {}),
+        recordedByName,
+        recordedAt: now,
+      },
+    ];
+  }
+
+  // One Time Job preparation
+  if (isOneTime) {
+    // Requirement 2: Remove Description, Remark and Payment Details from One Time Job creation
+    delete payload.desc;
+    delete payload.remark;
+    delete payload.paymentDetails;
+
+    // Requirement 4A: Initialize 1st service entry (only ONE service entry required during initial creation)
+    if (!Array.isArray(payload.serviceOccurrences) || payload.serviceOccurrences.length === 0) {
+      payload.serviceOccurrences = [
+        {
+          serviceNo: "1st Service / One Time",
+          occurrenceType: "1st-service",
+          serviceDate: payload.serviceDate || new Date(),
+          serviceTime: payload.serviceTime || "",
+          operatorName: payload.operatorName || "",
+          employee: payload.employee || null,
+          amount: payload.totalAmount ?? 0,
+          paymentStatus: payload.paymentStatus,
+          clientSignature: payload.clientSignature || "",
+          remark: "",
+        },
+      ];
+    } else {
+      payload.serviceOccurrences = payload.serviceOccurrences.map((occ) => {
+        const cleanOcc = { ...occ };
+        if (cleanOcc._id !== undefined) {
+          if (
+            !cleanOcc._id ||
+            !mongoose.Types.ObjectId.isValid(cleanOcc._id) ||
+            String(cleanOcc._id).startsWith("occ-")
+          ) {
+            delete cleanOcc._id;
+          }
+        }
+        return cleanOcc;
+      });
+    }
+  } else if (existingCustomer && existingCustomer.jobNo && !payload.jobNo) {
+    payload.jobNo = existingCustomer.jobNo;
+  }
+
+  if (existingCustomer) {
+    payload.customerSnapshot = {
+      jobNo: existingCustomer.jobNo || existingCustomer.archivedJobNo || "",
+      customerName: existingCustomer.fullName || existingCustomer.companyName || "",
+      fullName: existingCustomer.fullName || "",
+      companyName: existingCustomer.companyName || "",
+      address: existingCustomer.address || payload.address || "",
+      phone: existingCustomer.phone || payload.contactNumber || "",
+      email: existingCustomer.email || "",
+      gstNumber: existingCustomer.gstNumber || "",
+      contactPerson: existingCustomer.contactPerson || payload.contactPerson || "",
+      snapshotTakenAt: new Date(),
+    };
+  } else if (isOneTime) {
+    payload.customerSnapshot = {
+      jobNo: payload.jobNo || "",
+      customerName: payload.customerName,
+      fullName: payload.customerName,
+      companyName: payload.customerSnapshot?.companyName || "",
+      address: payload.address || payload.customerSnapshot?.address || "",
+      phone: payload.contactNumber || payload.customerSnapshot?.phone || "",
+      email: payload.customerSnapshot?.email || "",
+      gstNumber: payload.customerSnapshot?.gstNumber || "",
+      contactPerson: payload.contactPerson || payload.customerSnapshot?.contactPerson || "",
+      snapshotTakenAt: new Date(),
+    };
+  }
+
+  // Always ignore manual nextServiceDate inputs; schedule is auto-calculated
+  delete payload.nextServiceDate;
+
+  if (payload.serviceDate && payload.frequency) {
+    const normalizedStart = parseToUtcDate(payload.serviceDate);
+    if (normalizedStart) {
+      payload.serviceDate = normalizedStart;
+    }
+
+    const { today } = getIndiaDateBoundaries();
+    const { nextServiceDate, upcomingServiceDates } = calculateServiceDates(
+      payload.serviceDate,
+      payload.frequency,
+      today,
+    );
+    payload.upcomingServiceDates = upcomingServiceDates;
+    payload.nextServiceDate = isOneTime ? null : nextServiceDate;
+  }
+
+  const maxRetries = isOneTime ? 3 : 1;
+  let newService;
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    if (isOneTime) {
+      const { documentNumber: jobNo } = await generateDocumentNumber(
+        "ONE_TIME_JOB",
+        session ? { session } : {},
+      );
+      payload.documentNumber = jobNo;
+      payload.jobNo = jobNo;
+      if (payload.customerSnapshot) {
+        payload.customerSnapshot.jobNo = jobNo;
+      }
+    }
+
+    try {
+      newService = new Service(payload);
+      await newService.save(session ? { session } : {});
+      break;
+    } catch (err) {
+      if (isOneTime && err.code === 11000 && attempt < maxRetries) {
+        console.warn(`Duplicate jobNo ${payload.jobNo} encountered, retrying (${attempt}/${maxRetries})...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  return newService;
+};
+
 // Create Service
 export const createService = async (req, res) => {
   try {
-    const payload = { ...req.body };
-
-    if (payload.frequency) {
-      payload.frequency = normalizeFrequency(payload.frequency);
-    }
-
-    const parsedBasis = parsePaymentBasis(payload.paymentBasis);
-    if (!parsedBasis.valid) {
-      return res.status(400).json({
-        message: parsedBasis.error,
-      });
-    }
-    if (parsedBasis.value) {
-      payload.paymentBasis = parsedBasis.value;
-    } else {
-      delete payload.paymentBasis;
-    }
-
-    const isOneTime = payload.frequency === "one-time";
-    let existingCustomer = null;
-
-    // Resolve customer if ID is provided
-    if (payload.customer && mongoose.Types.ObjectId.isValid(payload.customer)) {
-      existingCustomer = await Customer.findById(payload.customer);
-      if (existingCustomer) {
-        payload.customer = existingCustomer._id;
-        if (!payload.customerName) {
-          payload.customerName =
-            existingCustomer.fullName || existingCustomer.companyName || "";
-        }
-      } else if (!isOneTime) {
-        return res.status(404).json({
-          message: "Customer not found",
-        });
-      } else {
-        delete payload.customer;
-      }
-    } else if (payload.customer === "" || !payload.customer) {
-      delete payload.customer;
-    } else if (!mongoose.Types.ObjectId.isValid(payload.customer)) {
-      delete payload.customer;
-    }
-
-    // Conditional Customer Validation
-    if (isOneTime) {
-      if (!payload.customerName || !String(payload.customerName).trim()) {
-        return res.status(400).json({
-          message: "Customer name is required for One Time services",
-        });
-      }
-      payload.customerName = String(payload.customerName).trim();
-    } else {
-      // Non-one-time services strictly require an existing customer
-      if (!payload.customer || !existingCustomer) {
-        return res.status(400).json({
-          message: "Customer is required for recurring services",
-        });
-      }
-    }
-
-    // Sanitize employee and operatorName fields
-    if (payload.operatorName) {
-      payload.operatorName = String(payload.operatorName).trim();
-    }
-    if (payload.employee && mongoose.Types.ObjectId.isValid(payload.employee)) {
-      const emp = await Employee.findById(payload.employee);
-      if (emp && !payload.operatorName) {
-        payload.operatorName = emp.fullName;
-      } else if (!emp) {
-        delete payload.employee;
-      }
-    } else if (payload.employee && !mongoose.Types.ObjectId.isValid(payload.employee)) {
-      if (!payload.operatorName) {
-        payload.operatorName = String(payload.employee).trim();
-      }
-      delete payload.employee;
-    } else if (!payload.employee || payload.employee === "") {
-      delete payload.employee;
-    }
-
-    // Sanitize amount (Optional: null = undecided, 0 = confirmed ₹0, >0 = agreed amount)
-    const rawCreateAmount =
-      payload.amount !== undefined ? payload.amount : payload.totalAmount;
-    if (rawCreateAmount === undefined || rawCreateAmount === null || rawCreateAmount === "") {
-      payload.amount = null;
-      payload.totalAmount = null;
-    } else {
-      const parsedAmount = Number(rawCreateAmount);
-      if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
-        return res.status(400).json({
-          message: "Service amount must be a valid non-negative number",
-        });
-      }
-      payload.amount = parsedAmount;
-      payload.totalAmount = parsedAmount;
-    }
-
-    // Initialize payment tracking across ALL service types
-    const initialPaid = Number(payload.paidAmount || 0);
-    if (!Number.isFinite(initialPaid) || initialPaid < 0) {
-      return res.status(400).json({
-        message: "Paid amount must be a valid non-negative number",
-      });
-    }
-    if (payload.totalAmount !== null && initialPaid > payload.totalAmount) {
-      return res.status(400).json({
-        message: `Paid amount (₹${initialPaid}) cannot exceed total amount (₹${payload.totalAmount})`,
-      });
-    }
-
-    payload.paidAmount = initialPaid;
-    payload.balanceAmount =
-      payload.totalAmount !== null
-        ? Math.max(0, payload.totalAmount - initialPaid)
-        : null;
-    payload.paymentStatus =
-      payload.totalAmount !== null &&
-      payload.balanceAmount === 0 &&
-      payload.totalAmount > 0
-        ? "Paid"
-        : initialPaid > 0
-        ? "Partially Paid"
-        : "Unpaid";
-
-    if (
-      initialPaid > 0 &&
-      (!Array.isArray(payload.paymentHistory) || payload.paymentHistory.length === 0)
-    ) {
-      const recordedBy = req.user?._id || req.admin?._id;
-      const recordedByName = req.user?.name || req.admin?.name || "";
-      const balAfter = payload.balanceAmount ?? 0;
-      const now = new Date();
-      payload.paymentHistory = [
-        {
-          receivedAmount: initialPaid,
-          amount: initialPaid,
-          date: now,
-          paymentDate: now,
-          mode: payload.paymentMethod || "Cash",
-          paymentMode: payload.paymentMethod || "Cash",
-          balance: balAfter,
-          balanceAfter: balAfter,
-          remark: "Initial Payment",
-          note: "Initial Payment",
-          ...(recordedBy ? { recordedBy } : {}),
-          recordedByName,
-          recordedAt: now,
-        },
-      ];
-    }
-
-    // One Time Job preparation
-    if (isOneTime) {
-      // Requirement 2: Remove Description, Remark and Payment Details from One Time Job creation
-      delete payload.desc;
-      delete payload.remark;
-      delete payload.paymentDetails;
-
-      // Requirement 4A: Initialize 1st service entry (only ONE service entry required during initial creation)
-      if (!Array.isArray(payload.serviceOccurrences) || payload.serviceOccurrences.length === 0) {
-        payload.serviceOccurrences = [
-          {
-            serviceNo: "1st Service / One Time",
-            occurrenceType: "1st-service",
-            serviceDate: payload.serviceDate || new Date(),
-            serviceTime: payload.serviceTime || "",
-            operatorName: payload.operatorName || "",
-            employee: payload.employee || null,
-            amount: payload.totalAmount ?? 0,
-            paymentStatus: payload.paymentStatus,
-            clientSignature: payload.clientSignature || "",
-            remark: "",
-          },
-        ];
-      } else {
-        payload.serviceOccurrences = payload.serviceOccurrences.map((occ) => {
-          const cleanOcc = { ...occ };
-          if (cleanOcc._id !== undefined) {
-            if (
-              !cleanOcc._id ||
-              !mongoose.Types.ObjectId.isValid(cleanOcc._id) ||
-              String(cleanOcc._id).startsWith("occ-")
-            ) {
-              delete cleanOcc._id;
-            }
-          }
-          return cleanOcc;
-        });
-      }
-    } else if (existingCustomer && existingCustomer.jobNo && !payload.jobNo) {
-      payload.jobNo = existingCustomer.jobNo;
-    }
-
-    if (existingCustomer) {
-      payload.customerSnapshot = {
-        jobNo: existingCustomer.jobNo || existingCustomer.archivedJobNo || "",
-        customerName: existingCustomer.fullName || existingCustomer.companyName || "",
-        fullName: existingCustomer.fullName || "",
-        companyName: existingCustomer.companyName || "",
-        address: existingCustomer.address || payload.address || "",
-        phone: existingCustomer.phone || payload.contactNumber || "",
-        email: existingCustomer.email || "",
-        gstNumber: existingCustomer.gstNumber || "",
-        contactPerson: existingCustomer.contactPerson || payload.contactPerson || "",
-        snapshotTakenAt: new Date(),
-      };
-    } else if (isOneTime) {
-      payload.customerSnapshot = {
-        jobNo: payload.jobNo || "",
-        customerName: payload.customerName,
-        fullName: payload.customerName,
-        companyName: payload.customerSnapshot?.companyName || "",
-        address: payload.address || payload.customerSnapshot?.address || "",
-        phone: payload.contactNumber || payload.customerSnapshot?.phone || "",
-        email: payload.customerSnapshot?.email || "",
-        gstNumber: payload.customerSnapshot?.gstNumber || "",
-        contactPerson: payload.contactPerson || payload.customerSnapshot?.contactPerson || "",
-        snapshotTakenAt: new Date(),
-      };
-    }
-
-    // Always ignore manual nextServiceDate inputs; schedule is auto-calculated
-    delete payload.nextServiceDate;
-
-    if (payload.serviceDate && payload.frequency) {
-      const normalizedStart = parseToUtcDate(payload.serviceDate);
-      if (normalizedStart) {
-        payload.serviceDate = normalizedStart;
-      }
-
-      const { today } = getIndiaDateBoundaries();
-      const { nextServiceDate, upcomingServiceDates } = calculateServiceDates(
-        payload.serviceDate,
-        payload.frequency,
-        today
-      );
-      payload.upcomingServiceDates = upcomingServiceDates;
-      payload.nextServiceDate = isOneTime ? null : nextServiceDate;
-    }
-
-    const maxRetries = isOneTime ? 3 : 1;
-    let newService;
-
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      if (isOneTime) {
-        const { documentNumber: jobNo } = await generateDocumentNumber(
-          "ONE_TIME_JOB"
-        );
-        payload.documentNumber = jobNo;
-        payload.jobNo = jobNo;
-        if (payload.customerSnapshot) {
-          payload.customerSnapshot.jobNo = jobNo;
-        }
-      }
-
-      try {
-        newService = new Service(payload);
-        await newService.save();
-        break;
-      } catch (err) {
-        if (isOneTime && err.code === 11000 && attempt < maxRetries) {
-          console.warn(`Duplicate jobNo ${payload.jobNo} encountered, retrying (${attempt}/${maxRetries})...`);
-          continue;
-        }
-        throw err;
-      }
-    }
+    const newService = await createServiceRecord(req.body, {
+      user: req.user || req.admin,
+    });
 
     await newService.populate([
       { path: "customer", select: "fullName phone" },
       { path: "employee", select: "fullName role" },
+      { path: "packageId", select: "packageReference packageName status isArchived" },
     ]);
 
     res.status(201).json({
@@ -634,7 +660,7 @@ export const createService = async (req, res) => {
       service: ensureUpcomingDates(newService),
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       message: error.message,
     });
   }
@@ -647,7 +673,8 @@ export const getAllServices = async (req, res) => {
 
     const services = await Service.find()
       .populate("customer", "fullName phone")
-      .populate("employee", "fullName role");
+      .populate("employee", "fullName role")
+      .populate("packageId", "packageReference packageName status isArchived");
 
     const mappedServices = services.map((s) => ensureUpcomingDates(s));
 
@@ -669,7 +696,8 @@ export const getService = async (req, res) => {
     const oneService = await Service.findById(id)
       .populate("customer")
       .populate("employee", "fullName role phone")
-      .populate("serviceOccurrences.employee", "fullName role phone");
+      .populate("serviceOccurrences.employee", "fullName role phone")
+      .populate("packageId", "packageReference packageName status isArchived");
 
     if (!oneService) {
       return res.status(404).json({

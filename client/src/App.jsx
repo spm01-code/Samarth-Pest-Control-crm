@@ -30,6 +30,8 @@ import RenewalDetails from "./Pages/RenewalDetails";
 import Upload from "./Pages/Upload";
 import Settings from "./Pages/Settings";
 import JobNumberManagement from "./Pages/JobNumberManagement";
+import Packages from "./Pages/Packages";
+import PackageDetails from "./Pages/PackageDetails";
 import PageNotFound from "./Pages/PageNotFound";
 import ServerWakingUpLoader from "./Components/ServerWakingUpLoader";
 import ToastContainer from "./Components/ToastContainer";
@@ -112,6 +114,8 @@ function App() {
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/services" element={<Services />} />
           <Route path="/one-time-jobs" element={<Services isOneTimePage={true} />} />
+          <Route path="/packages" element={<Packages />} />
+          <Route path="/packages/:id" element={<PackageDetails />} />
           <Route path="/quotation" element={<Quotations />} />
           <Route path="/renewals" element={<Renewals />} />
           <Route path="/invoices" element={<Invoices />} />

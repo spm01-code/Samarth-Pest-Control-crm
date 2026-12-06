@@ -7,6 +7,7 @@ import invoiceReducer from "./slices/invoiceSlice"
 import quotationReducer from "./slices/quotationSlice"
 import attendanceReducer from "./slices/attendanceSlice"
 import renewalReducer from "./slices/renewalSlice"
+import packageReducer from "./slices/packageSlice"
 
 export const store = configureStore({
   reducer: {
@@ -18,5 +19,6 @@ export const store = configureStore({
     quotation: quotationReducer,
     attendance: attendanceReducer,
     renewal: renewalReducer,
+    package: packageReducer,
   },
 });
