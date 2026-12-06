@@ -89,6 +89,17 @@ function CreateServiceModal({
       delete payload.paymentBasis;
     }
 
+    if (payload.amount === "" || payload.amount === null || payload.amount === undefined) {
+      payload.amount = null;
+    } else {
+      const parsedAmount = Number(payload.amount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+        toast.error("Please enter a valid non-negative amount or leave blank if undecided");
+        return;
+      }
+      payload.amount = parsedAmount;
+    }
+
     if (payload.frequency === "one-time") {
       const finalCustomerName = (formData.customerName || customerSearch || "").trim();
       if (!finalCustomerName) {
@@ -605,15 +616,22 @@ function CreateServiceModal({
           {/* Amount & Payment Basis */}
           <div className="grid md:grid-cols-2 gap-4">
             <div>
-              <label className="block mb-2 font-medium">Amount</label>
+              <label className="block mb-2 font-medium">
+                Amount (₹) <span className="text-xs font-normal text-slate-500">(Optional)</span>
+              </label>
               <input
                 type="number"
                 name="amount"
+                min="0"
+                step="0.01"
                 value={formData.amount}
                 onChange={handleChange}
+                placeholder="Leave blank if undecided"
                 className="w-full border rounded-xl p-3"
-                required
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Leave empty if amount is not yet decided; enter 0 for a confirmed ₹0 service.
+              </p>
             </div>
 
             <div>

@@ -6,6 +6,7 @@ import CompanySetting from "../model/companySettingModel.js";
 import { generateInvoiceDocx, normalizeDate, normalizeBillingPeriod } from "../utils/docGenerator.js";
 import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
+import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
 
 const numberToWords = (amount) => {
   const ones = [
@@ -191,7 +192,7 @@ export const createInvoice = async (req, res) => {
     }
 
     const existingSubtotal = serviceDocs.reduce(
-      (sum, service) => sum + service.amount,
+      (sum, service) => sum + Number(service.amount || 0),
       0,
     );
 
@@ -685,6 +686,22 @@ export const deleteInvoice = async (req, res) => {
       message: error.message,
     });
   }
+};
+
+// Bulk Soft-Delete Invoices (preserves accounting & sequence history)
+export const bulkDeleteInvoices = async (req, res) => {
+  return executeBulkDelete({
+    req,
+    res,
+    Model: Invoice,
+    moduleName: "Invoices",
+    entityLabel: "Invoice",
+    extraQuery: { isDeleted: false },
+    performDelete: async (invoice, session) => {
+      invoice.isDeleted = true;
+      await invoice.save(session ? { session } : {});
+    },
+  });
 };
 
 // ==========================

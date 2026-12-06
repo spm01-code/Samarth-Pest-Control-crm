@@ -6,6 +6,7 @@ import { generateContractRenewalDocx } from "../utils/docGenerator.js";
 import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { sanitizeItemsPaymentBasis } from "../utils/paymentBasisHelper.js";
+import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
 
 const populateRenewal = (query) => {
   return query.populate("customer");
@@ -317,6 +318,29 @@ export const deleteRenewal = async (req, res) => {
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
+};
+
+export const bulkDeleteRenewals = async (req, res) => {
+  return executeBulkDelete({
+    req,
+    res,
+    Model: Renewal,
+    moduleName: "Renewals",
+    entityLabel: "Contract Renewal",
+    validateItem: async (renewal) => {
+      if (Array.isArray(renewal.paymentHistory) && renewal.paymentHistory.length > 0) {
+        return {
+          canDelete: false,
+          label: renewal.renewalNumber || String(renewal._id),
+          reason: "Cannot delete contract renewal with recorded payment history",
+        };
+      }
+      return { canDelete: true };
+    },
+    performDelete: async (renewal, session) => {
+      await Renewal.deleteOne({ _id: renewal._id }, session ? { session } : {});
+    },
+  });
 };
 
 export const generateRenewalDocx = async (req, res) => {

@@ -120,3 +120,70 @@ export const recordServicePaymentAPI = async (id, paymentData, token) => {
 
   return data;
 };
+
+// Update Payment Entry for Service
+export const updateServicePaymentAPI = async (id, paymentId, paymentData, token) => {
+  const response = await fetch(`${API_URL}/${id}/payment/${paymentId}`, {
+    method: "PUT",
+    headers: getHeaders(token),
+    body: JSON.stringify(paymentData),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to update payment");
+  }
+
+  return data;
+};
+
+// Delete Payment Entry for Service
+export const deleteServicePaymentAPI = async (id, paymentId, token) => {
+  const response = await fetch(`${API_URL}/${id}/payment/${paymentId}`, {
+    method: "DELETE",
+    headers: getHeaders(token),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to delete payment");
+  }
+
+  return data;
+};
+
+// Update Individual Upcoming Service Date (Recalculates subsequent dates)
+export const updateServiceUpcomingDateAPI = async (id, scheduleData, token) => {
+  const response = await fetch(`${API_URL}/${id}/upcoming-date`, {
+    method: "PATCH",
+    headers: getHeaders(token),
+    body: JSON.stringify(scheduleData),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to update service schedule");
+  }
+
+  return data;
+};
+
+// Bulk Delete Services (including One Time Jobs)
+export const bulkDeleteServicesAPI = async (ids, token) => {
+  const response = await fetch(`${API_URL}/bulk-delete`, {
+    method: "POST",
+    headers: getHeaders(token),
+    body: JSON.stringify({ ids }),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to bulk delete services");
+  }
+
+  return data;
+};

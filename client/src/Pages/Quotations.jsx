@@ -3,7 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { FaPlus } from "react-icons/fa";
 import { HiOutlineEye, HiOutlineUser, HiOutlineTrash } from "react-icons/hi2";
-import { fetchQuotations, deleteQuotation } from "../slices/quotationSlice";
+import { fetchQuotations, deleteQuotation, bulkDeleteQuotations } from "../slices/quotationSlice";
 import CreateQuotationModal from "../Components/CreateQuotationModel";
 import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
@@ -11,6 +11,12 @@ import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
+import useBulkSelection from "../hooks/useBulkSelection";
+import {
+  BulkSelectControls,
+  BulkDeleteConfirmModal,
+} from "../Components/BulkActionBar";
+import { notifyBulkDeleteResult } from "../utils/bulkDeleteToast";
 
 function Quotations() {
   const dispatch = useDispatch();
@@ -22,6 +28,8 @@ function Quotations() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [typeFilter, setTypeFilter] = useState("All");
   const [search, setSearch] = useState("");
+  const [showBulkConfirm, setShowBulkConfirm] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
   const { quotations, loading, error } = useSelector(
     (state) => state.quotation,
@@ -60,6 +68,34 @@ function Quotations() {
 
     return matchesStatus && matchesType && matchesSearch;
   });
+
+  const {
+    selectionMode,
+    selectedIds,
+    selectedSet,
+    selectedCount,
+    allVisibleSelected,
+    enterSelectionMode,
+    exitSelectionMode,
+    toggleOne,
+    toggleAllVisible,
+  } = useBulkSelection(filteredQuotations);
+
+  const handleConfirmBulkDelete = async () => {
+    if (isBulkDeleting || selectedCount === 0) return;
+    try {
+      setIsBulkDeleting(true);
+      const res = await dispatch(bulkDeleteQuotations(selectedIds)).unwrap();
+      notifyBulkDeleteResult(res, "quotations");
+      setShowBulkConfirm(false);
+      exitSelectionMode();
+      dispatch(fetchQuotations());
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to delete selected quotations."));
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
 
   const handleDelete = async (id) => {
     const confirmDelete = window.confirm(
@@ -174,32 +210,63 @@ function Quotations() {
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-          <span className="text-xs font-semibold text-slate-400 uppercase mr-1">Type:</span>
-          {[
-            { key: "All", label: "All Quotations" },
-            { key: "PC", label: "PC (Pest Control)" },
-            { key: "ATT", label: "ATT (Anti-Termite)" },
-          ].map((type) => (
-            <button
-              key={type.key}
-              onClick={() => setTypeFilter(type.key)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-                typeFilter === type.key
-                  ? type.key === "ATT"
-                    ? "bg-amber-600 text-white"
-                    : "bg-blue-600 text-white"
-                  : "bg-slate-100 hover:bg-slate-200 text-slate-700"
-              }`}
-            >
-              {type.label} ({getTypeCount(type.key)})
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-400 uppercase mr-1">Type:</span>
+            {[
+              { key: "All", label: "All Quotations" },
+              { key: "PC", label: "PC (Pest Control)" },
+              { key: "ATT", label: "ATT (Anti-Termite)" },
+            ].map((type) => (
+              <button
+                key={type.key}
+                onClick={() => setTypeFilter(type.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                  typeFilter === type.key
+                    ? type.key === "ATT"
+                      ? "bg-amber-600 text-white"
+                      : "bg-blue-600 text-white"
+                    : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                }`}
+              >
+                {type.label} ({getTypeCount(type.key)})
+              </button>
+            ))}
+          </div>
+          {isAdmin && (
+            <BulkSelectControls
+              selectionMode={selectionMode}
+              selectedCount={selectedCount}
+              totalVisibleCount={filteredQuotations.length}
+              allVisibleSelected={allVisibleSelected}
+              onEnterSelectionMode={enterSelectionMode}
+              onExitSelectionMode={exitSelectionMode}
+              onToggleAllVisible={toggleAllVisible}
+              onDeleteSelected={() => setShowBulkConfirm(true)}
+            />
+          )}
         </div>
       </div>
 
       <DataTable
         headers={[
+          ...(selectionMode
+            ? [
+                {
+                  key: "select",
+                  width: "44px",
+                  label: (
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
+                      aria-label="Select all quotations on page"
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                    />
+                  ),
+                },
+              ]
+            : []),
           { key: "qNo", label: "Quotation No", width: "22%" },
           { key: "date", label: "Date", width: "14%" },
           { key: "premises", label: "Premises", width: "28%" },
@@ -213,11 +280,27 @@ function Quotations() {
         minWidth="min-w-[1000px]"
         hasActions={true}
       >
-        {filteredQuotations.map((quotation) => (
+        {filteredQuotations.map((quotation) => {
+          const isSelected = selectedSet.has(String(quotation._id));
+          return (
           <tr
             key={quotation._id}
-            className="border-t border-slate-100 hover:bg-slate-50 transition group"
+            onClick={selectionMode ? () => toggleOne(quotation._id) : undefined}
+            className={`border-t border-slate-100 hover:bg-slate-50 transition group ${
+              selectionMode ? "cursor-pointer" : ""
+            } ${isSelected ? "bg-blue-50/60" : ""}`}
           >
+            {selectionMode && (
+              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => toggleOne(quotation._id)}
+                  aria-label={`Select ${quotation.quotationNumber}`}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                />
+              </td>
+            )}
             <td className="p-3.5 font-semibold text-slate-900">
               <div className="flex items-center gap-2">
                 <TooltipCell value={quotation.quotationNumber} maxWidth="max-w-[140px]" />
@@ -306,13 +389,24 @@ function Quotations() {
               </div>
             </td>
           </tr>
-        ))}
+          );
+        })}
       </DataTable>
 
       <CreateQuotationModal
         isOpen={isCreateOpen}
         initialType={createType}
         onClose={() => setIsCreateOpen(false)}
+      />
+
+      <BulkDeleteConfirmModal
+        isOpen={showBulkConfirm}
+        onClose={() => setShowBulkConfirm(false)}
+        onConfirm={handleConfirmBulkDelete}
+        count={selectedCount}
+        entityLabel="quotation"
+        entityPlural="quotations"
+        isDeleting={isBulkDeleting}
       />
     </div>
   );

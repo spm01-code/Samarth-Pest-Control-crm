@@ -5,6 +5,7 @@ import {
   getEmployee,
   updateEmployee,
   deleteEmployee,
+  bulkDeleteEmployees,
 } from "../controller/employeeController.js";
 import { requireAdmin } from "../middleware/rbacMiddleware.js";
 
@@ -16,6 +17,7 @@ router.use(requireAdmin);
 router.get("/", getAllEmployees);
 router.get("/:id", getEmployee);
 router.post("/create", createEmployee);
+router.post("/bulk-delete", bulkDeleteEmployees);
 router.put("/:id", updateEmployee);
 router.delete("/:id", deleteEmployee);
 

@@ -6,6 +6,7 @@ import {
   createCustomer,
   updateCustomer,
   deleteCustomer,
+  bulkDeleteCustomersAPI,
 } from "../API/customerAPI";
 import withFreshToken from "../utils/withFreshToken";
 
@@ -73,6 +74,20 @@ export const removeCustomer = createAsyncThunk(
       );
 
       return id;
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  }
+);
+
+// BULK ARCHIVE / DELETE CUSTOMERS
+export const bulkDeleteCustomers = createAsyncThunk(
+  "customer/bulkDeleteCustomers",
+  async (ids, thunkAPI) => {
+    try {
+      return await withFreshToken(thunkAPI, (token) =>
+        bulkDeleteCustomersAPI(ids, token)
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -178,6 +193,19 @@ const customerSlice = createSlice({
           state.selectedCustomer?._id === action.payload
         ) {
           state.selectedCustomer = null;
+        }
+      })
+
+      // BULK ARCHIVE / DELETE CUSTOMERS
+      .addCase(bulkDeleteCustomers.fulfilled, (state, action) => {
+        const deletedIds = action.payload?.deletedIds || [];
+        if (deletedIds.length > 0) {
+          const deletedSet = new Set(deletedIds.map(String));
+          state.customers = state.customers.map((customer) =>
+            deletedSet.has(String(customer._id))
+              ? { ...customer, isArchived: true, status: "inactive", jobNo: undefined }
+              : customer
+          );
         }
       });
   },

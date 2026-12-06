@@ -9,12 +9,12 @@ import {
   fetchInvoiceByIdAPI,
   updateInvoiceAPI,
   deleteInvoiceAPI,
+  bulkDeleteInvoicesAPI,
 } from "../API/invoiceAPI";
 
 // =====================
 // Create Invoice
 // =====================
-
 
 export const createInvoice =
   createAsyncThunk(
@@ -145,6 +145,22 @@ export const deleteInvoice =
       }
     }
   );
+
+// =====================
+// Bulk Delete Invoices
+// =====================
+
+export const bulkDeleteInvoices = createAsyncThunk(
+  "invoice/bulkDeleteInvoices",
+  async (ids, { getState, rejectWithValue }) => {
+    try {
+      const token = getState().auth.token;
+      return await bulkDeleteInvoicesAPI(ids, token);
+    } catch (error) {
+      return rejectWithValue(error.message);
+    }
+  }
+);
 
 const invoiceSlice = createSlice({
   name: "invoice",
@@ -333,7 +349,21 @@ const invoiceSlice = createSlice({
           state.loading = false;
           state.error = action.payload;
         }
-      );
+      )
+
+      // =====================
+      // Bulk Delete Invoices
+      // =====================
+
+      .addCase(bulkDeleteInvoices.fulfilled, (state, action) => {
+        const deletedIds = action.payload?.deletedIds || [];
+        if (deletedIds.length > 0) {
+          const deletedSet = new Set(deletedIds.map(String));
+          state.invoices = state.invoices.filter(
+            (invoice) => !deletedSet.has(String(invoice._id))
+          );
+        }
+      });
   },
 });
 

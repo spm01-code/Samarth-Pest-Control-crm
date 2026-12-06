@@ -6,6 +6,7 @@ import {
   getInvoices,
   updateInvoice,
   deleteInvoice,
+  bulkDeleteInvoices,
   generateInvoiceDocxFile,
   generateInvoicePdf,
 } from "../controller/invoiceController.js";
@@ -24,6 +25,7 @@ router.get("/", getInvoices);
 router.get("/:id", getInvoiceById);
 
 // Admin Only: Editing and deleting invoices
+router.post("/bulk-delete", requireAdmin, bulkDeleteInvoices);
 router.put("/:id", requireAdmin, updateInvoice);
 router.delete("/:id", requireAdmin, deleteInvoice);
 

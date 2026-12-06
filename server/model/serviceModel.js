@@ -201,7 +201,8 @@ const serviceSchema = new mongoose.Schema(
 
     amount: {
       type: Number,
-      required: true,
+      required: false,
+      default: null,
     },
 
     paymentBasis: {
@@ -212,7 +213,7 @@ const serviceSchema = new mongoose.Schema(
 
     totalAmount: {
       type: Number,
-      default: 0,
+      default: null,
     },
 
     paidAmount: {
@@ -222,7 +223,7 @@ const serviceSchema = new mongoose.Schema(
 
     balanceAmount: {
       type: Number,
-      default: 0,
+      default: null,
     },
 
     paymentStatus: {
@@ -239,10 +240,18 @@ const serviceSchema = new mongoose.Schema(
         paymentDate: { type: Date, default: Date.now },
         mode: { type: String, trim: true },
         paymentMode: { type: String, trim: true },
+        transactionId: { type: String, trim: true, default: "" },
         balance: { type: Number, default: 0 },
         balanceAfter: { type: Number, default: 0 },
         remark: { type: String, trim: true },
         note: { type: String, trim: true },
+        recordedBy: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Admin",
+          required: false,
+        },
+        recordedByName: { type: String, trim: true, default: "" },
+        clientRequestId: { type: String, trim: true },
         recordedAt: { type: Date, default: Date.now },
       },
     ],

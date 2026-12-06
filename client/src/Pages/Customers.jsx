@@ -1,11 +1,20 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { fetchCustomers } from "../slices/customerSlice";
+import { fetchCustomers, bulkDeleteCustomers } from "../slices/customerSlice";
 import { useNavigate } from "react-router-dom";
 import CreateCustomerModal from "../Components/CreateCustomerModel";
 import { FaPlus } from "react-icons/fa";
 import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
+import usePermission from "../hooks/usePermission";
+import useBulkSelection from "../hooks/useBulkSelection";
+import {
+  BulkSelectControls,
+  BulkDeleteConfirmModal,
+} from "../Components/BulkActionBar";
+import { notifyBulkDeleteResult } from "../utils/bulkDeleteToast";
+import { toast } from "../utils/toast";
+import { getErrorMessage } from "../utils/errorHandler";
 
 function Customers() {
   const dispatch = useDispatch();
@@ -17,6 +26,9 @@ function Customers() {
   const [search, setSearch] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [filter, setFilter] = useState("total");
+  const [showBulkConfirm, setShowBulkConfirm] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
+  const { isAdmin } = usePermission();
 
   useEffect(() => {
     dispatch(fetchCustomers());
@@ -52,6 +64,34 @@ function Customers() {
       companyName.includes(searchLower)
     );
   });
+
+  const {
+    selectionMode,
+    selectedIds,
+    selectedSet,
+    selectedCount,
+    allVisibleSelected,
+    enterSelectionMode,
+    exitSelectionMode,
+    toggleOne,
+    toggleAllVisible,
+  } = useBulkSelection(filteredCustomers);
+
+  const handleConfirmBulkDelete = async () => {
+    if (isBulkDeleting || selectedCount === 0) return;
+    try {
+      setIsBulkDeleting(true);
+      const res = await dispatch(bulkDeleteCustomers(selectedIds)).unwrap();
+      notifyBulkDeleteResult(res, "customers");
+      setShowBulkConfirm(false);
+      exitSelectionMode();
+      dispatch(fetchCustomers());
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to archive selected customers."));
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
 
   const getStatusClass = (status) => {
     if (status?.toLowerCase() === "active") {
@@ -137,8 +177,8 @@ function Customers() {
         })}
       </div>
 
-      {/* Search */}
-      <div className="bg-white rounded-xl shadow-sm p-4 mb-6">
+      {/* Search & Bulk Actions */}
+      <div className="bg-white rounded-xl shadow-sm p-4 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <input
           type="text"
           placeholder="Search by name, phone, alternate phone, or company..."
@@ -146,6 +186,19 @@ function Customers() {
           onChange={(e) => setSearch(e.target.value)}
           className="w-full max-w-md px-3 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600"
         />
+        {isAdmin && (
+          <BulkSelectControls
+            selectionMode={selectionMode}
+            selectedCount={selectedCount}
+            totalVisibleCount={filteredCustomers.length}
+            allVisibleSelected={allVisibleSelected}
+            onEnterSelectionMode={enterSelectionMode}
+            onExitSelectionMode={exitSelectionMode}
+            onToggleAllVisible={toggleAllVisible}
+            onDeleteSelected={() => setShowBulkConfirm(true)}
+            deleteLabel="Delete Selected"
+          />
+        )}
       </div>
 
       {/* Loading */}
@@ -165,6 +218,23 @@ function Customers() {
       {!loading && !error && (
         <DataTable
           headers={[
+            ...(selectionMode
+              ? [
+                  {
+                    key: "select",
+                    width: "44px",
+                    label: (
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleAllVisible}
+                        aria-label="Select all customers on page"
+                        className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                      />
+                    ),
+                  },
+                ]
+              : []),
             { key: "jobNo", label: "Job No", width: "15%" },
             { key: "name", label: "Customer", width: "25%" },
             { key: "type", label: "Customer Type", width: "15%" },
@@ -177,13 +247,35 @@ function Customers() {
           emptyMessage="No customers found"
           minWidth="min-w-[1000px]"
         >
-          {filteredCustomers.map((customer) => (
-            <tr
-              key={customer._id}
-              className="border-t border-slate-100 hover:bg-slate-50 cursor-pointer transition"
-              onClick={() => navigate(`/customers/${customer._id}`)}
-            >
-              <td className="p-3.5 font-bold text-slate-900 whitespace-nowrap">
+          {filteredCustomers.map((customer) => {
+            const isSelected = selectedSet.has(String(customer._id));
+            return (
+              <tr
+                key={customer._id}
+                className={`border-t border-slate-100 hover:bg-slate-50 cursor-pointer transition ${
+                  isSelected ? "bg-blue-50/60" : ""
+                }`}
+                onClick={() =>
+                  selectionMode
+                    ? toggleOne(customer._id)
+                    : navigate(`/customers/${customer._id}`)
+                }
+              >
+                {selectionMode && (
+                  <td
+                    className="p-3.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleOne(customer._id)}
+                      aria-label={`Select ${customer.fullName}`}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                    />
+                  </td>
+                )}
+                <td className="p-3.5 font-bold text-slate-900 whitespace-nowrap">
                 <TooltipCell value={customer.jobNo || "-"} maxWidth="max-w-[120px]" />
               </td>
 
@@ -223,13 +315,26 @@ function Customers() {
                 </span>
               </td>
             </tr>
-          ))}
+            );
+          })}
         </DataTable>
       )}
 
       <CreateCustomerModal
         isOpen={showModal}
         onClose={() => setShowModal(false)}
+      />
+
+      <BulkDeleteConfirmModal
+        isOpen={showBulkConfirm}
+        onClose={() => setShowBulkConfirm(false)}
+        onConfirm={handleConfirmBulkDelete}
+        count={selectedCount}
+        entityLabel="customer"
+        entityPlural="customers"
+        actionVerb="Archive"
+        description="Selected customers will be archived (soft-deleted) and their Job Numbers released for reuse. Existing services, invoices, quotations, and renewals will be preserved."
+        isDeleting={isBulkDeleting}
       />
     </div>
   );

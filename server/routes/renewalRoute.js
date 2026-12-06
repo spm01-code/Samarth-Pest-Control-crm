@@ -2,6 +2,7 @@ import express from "express";
 import {
   createRenewal,
   deleteRenewal,
+  bulkDeleteRenewals,
   getRenewal,
   getRenewals,
   updateRenewal,
@@ -22,6 +23,7 @@ router.get("/:id/docx", generateRenewalDocx);
 router.get("/:id/pdf", generateRenewalPdf);
 
 // Admin Only
+router.post("/bulk-delete", requireAdmin, bulkDeleteRenewals);
 router.put("/:id", requireAdmin, updateRenewal);
 router.delete("/:id", requireAdmin, deleteRenewal);
 

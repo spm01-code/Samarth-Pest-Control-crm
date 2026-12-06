@@ -145,3 +145,22 @@ export const fetchInvoiceByServiceIdAPI = async (
 
   return data;
 };
+
+export const bulkDeleteInvoicesAPI = async (ids, token) => {
+  const response = await fetch(`${API_URL}/bulk-delete`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ ids }),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to delete invoices");
+  }
+
+  return data;
+};

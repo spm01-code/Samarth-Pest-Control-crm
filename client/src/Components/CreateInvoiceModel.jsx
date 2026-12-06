@@ -183,7 +183,7 @@ function CreateInvoiceModal({
   );
 
   const existingSubtotal = selectedServices.reduce(
-    (sum, service) => sum + service.amount,
+    (sum, service) => sum + Number(service.amount || 0),
     0,
   );
 
