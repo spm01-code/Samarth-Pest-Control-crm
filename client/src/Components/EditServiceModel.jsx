@@ -7,8 +7,8 @@ import { fetchCustomers } from "../slices/customerSlice";
 import {
   calculateServiceDates,
   formatDateForInput,
-  isMultiDateFrequency,
   normalizeFrequency,
+  recalculateUpcomingDatesFromIndex,
 } from "../utils/serviceDateCalculator";
 import { useBodyScrollLock } from "../utils/useBodyScrollLock";
 import { toast } from "../utils/toast";
@@ -77,7 +77,7 @@ function EditServiceModal({ service, onClose }) {
     if (Array.isArray(service?.upcomingServiceDates) && service.upcomingServiceDates.length > 0) {
       return service.upcomingServiceDates;
     }
-    if (isMultiDateFrequency(service?.frequency) && service?.serviceDate) {
+    if (service?.frequency && normalizeFrequency(service.frequency) !== "one-time" && service?.serviceDate) {
       return calculateServiceDates(service.serviceDate, service.frequency).upcomingServiceDates;
     }
     return [];
@@ -149,16 +149,18 @@ function EditServiceModal({ service, onClose }) {
     ];
   };
 
-  const initialTotal = Number(service?.totalAmount ?? service?.amount ?? 0);
+  const hasInitialAmount = service?.amount !== null && service?.amount !== undefined && service?.amount !== "";
+  const initialTotal = hasInitialAmount
+    ? Number(service.amount)
+    : service?.totalAmount !== null && service?.totalAmount !== undefined && Number(service.totalAmount) > 0
+    ? Number(service.totalAmount)
+    : "";
   const initialPaid = Number(service?.paidAmount ?? 0);
-  const initialBalance = Number(
-    service?.balanceAmount !== undefined
-      ? service.balanceAmount
-      : Math.max(0, initialTotal - initialPaid)
-  );
+  const initialBalance =
+    initialTotal !== "" ? Math.max(0, Number(initialTotal) - initialPaid) : null;
   const initialStatus =
     service?.paymentStatus ||
-    (initialBalance === 0 && initialTotal > 0
+    (initialTotal !== "" && initialBalance === 0 && Number(initialTotal) > 0
       ? "Paid"
       : initialPaid > 0
       ? "Partially Paid"
@@ -178,9 +180,9 @@ function EditServiceModal({ service, onClose }) {
     frequency: normalizeFrequency(service?.frequency) || "",
     serviceDate: formatDateForInput(service?.serviceDate),
     upcomingServiceDates: initialUpcoming(),
-    amount: service?.amount || "",
+    amount: initialTotal === "" ? "" : String(initialTotal),
     paymentBasis: service?.paymentBasis || "",
-    totalAmount: initialTotal,
+    totalAmount: initialTotal === "" ? "" : initialTotal,
     paidAmount: initialPaid,
     balanceAmount: initialBalance,
     paymentStatus: initialStatus,
@@ -269,16 +271,45 @@ function EditServiceModal({ service, onClose }) {
   };
 
   const handleTotalAmountChange = (newTotal) => {
-    const total = Number(newTotal || 0);
     const paid = Number(formData.paidAmount || 0);
+    if (newTotal === "" || newTotal === null || newTotal === undefined) {
+      setFormData((prev) => ({
+        ...prev,
+        totalAmount: "",
+        amount: "",
+        balanceAmount: null,
+        paymentStatus: paid > 0 ? "Partially Paid" : "Unpaid",
+      }));
+      return;
+    }
+    const total = Number(newTotal);
     const balance = Math.max(0, total - paid);
     const status = balance === 0 && total > 0 ? "Paid" : paid > 0 ? "Partially Paid" : "Unpaid";
     setFormData((prev) => ({
       ...prev,
       totalAmount: total,
-      amount: total,
+      amount: String(total),
       balanceAmount: balance,
       paymentStatus: status,
+    }));
+  };
+
+  const handleUpcomingDateChange = (index, newDateStr) => {
+    if (!newDateStr) return;
+    const result = recalculateUpcomingDatesFromIndex(
+      formData.serviceDate,
+      formData.upcomingServiceDates,
+      index,
+      newDateStr,
+      formData.frequency
+    );
+    if (!result.valid) {
+      toast.error(result.error);
+      return;
+    }
+    setFormData((prev) => ({
+      ...prev,
+      upcomingServiceDates: result.upcomingServiceDates,
     }));
   };
 
@@ -397,18 +428,35 @@ function EditServiceModal({ service, onClose }) {
         payload.customer = null;
       }
 
-      const total = Number(payload.totalAmount ?? payload.amount ?? 0);
-      const paid = Number(payload.paidAmount ?? 0);
-      payload.totalAmount = total;
-      payload.amount = total;
-      payload.paidAmount = paid;
-      payload.balanceAmount = Math.max(0, total - paid);
-      payload.paymentStatus =
-        payload.balanceAmount === 0 && total > 0
-          ? "Paid"
-          : paid > 0
-          ? "Partially Paid"
-          : "Unpaid";
+      const rawAmt =
+        payload.totalAmount !== "" && payload.totalAmount !== undefined && payload.totalAmount !== null
+          ? payload.totalAmount
+          : payload.amount;
+
+      if (rawAmt === "" || rawAmt === null || rawAmt === undefined) {
+        payload.amount = null;
+        payload.totalAmount = null;
+        payload.paidAmount = Number(payload.paidAmount || 0);
+        payload.balanceAmount = null;
+        payload.paymentStatus = payload.paidAmount > 0 ? "Partially Paid" : "Unpaid";
+      } else {
+        const total = Number(rawAmt);
+        if (!Number.isFinite(total) || total < 0) {
+          toast.error("Please enter a valid non-negative amount or leave blank if undecided");
+          return;
+        }
+        const paid = Number(payload.paidAmount ?? 0);
+        payload.totalAmount = total;
+        payload.amount = total;
+        payload.paidAmount = paid;
+        payload.balanceAmount = Math.max(0, total - paid);
+        payload.paymentStatus =
+          payload.balanceAmount === 0 && total > 0
+            ? "Paid"
+            : paid > 0
+            ? "Partially Paid"
+            : "Unpaid";
+      }
 
       // Ensure 1st occurrence is kept in sync with root fields
       if (Array.isArray(payload.serviceOccurrences) && payload.serviceOccurrences.length > 0) {
@@ -421,6 +469,19 @@ function EditServiceModal({ service, onClose }) {
       if (!payload.customer) {
         toast.error("Please select a registered customer for this service");
         return;
+      }
+
+      if (payload.amount === "" || payload.amount === null || payload.amount === undefined) {
+        payload.amount = null;
+        payload.totalAmount = null;
+      } else {
+        const parsedAmt = Number(payload.amount);
+        if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+          toast.error("Please enter a valid non-negative amount or leave blank if undecided");
+          return;
+        }
+        payload.amount = parsedAmt;
+        payload.totalAmount = parsedAmt;
       }
     }
 
@@ -918,22 +979,33 @@ function EditServiceModal({ service, onClose }) {
               )}
 
               {!isOneTime &&
-                isMultiDateFrequency(formData.frequency) &&
                 formData.upcomingServiceDates?.length > 0 && (
-                  <div className="md:col-span-2 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                    <p className="text-xs font-semibold text-slate-600 mb-2 uppercase tracking-wide">
-                      Calculated Upcoming Service Dates (
-                      {formData.upcomingServiceDates.length}) — Service 1 (Initial):{" "}
-                      {formatDate(formData.serviceDate)}
-                    </p>
-                    <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto">
+                  <div className="md:col-span-2 bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-700 uppercase tracking-wide">
+                        Upcoming Service Dates ({formData.upcomingServiceDates.length}) — Service 1 (Initial):{" "}
+                        {formatDate(formData.serviceDate)}
+                      </p>
+                      <span className="text-[11px] text-slate-500">
+                        Editing a date automatically recalculates subsequent dates
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5 max-h-52 overflow-y-auto pr-1">
                       {formData.upcomingServiceDates.map((d, i) => (
-                        <span
+                        <div
                           key={i}
-                          className="bg-white border border-slate-300 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 shadow-xs"
+                          className="bg-white border border-slate-300 px-2.5 py-2 rounded-lg text-xs text-slate-700 shadow-xs flex flex-col gap-1"
                         >
-                          Service {i + 2}: {formatDate(d)}
-                        </span>
+                          <label className="font-semibold text-slate-600">
+                            Service {i + 2}
+                          </label>
+                          <input
+                            type="date"
+                            value={formatDateForInput(d)}
+                            onChange={(e) => handleUpcomingDateChange(i, e.target.value)}
+                            className="w-full border border-slate-200 rounded-md px-2 py-1 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -1029,15 +1101,16 @@ function EditServiceModal({ service, onClose }) {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div>
                     <label className="block mb-1 text-xs font-semibold text-slate-600">
-                      Total Amount (₹) <span className="text-red-500">*</span>
+                      Total Amount (₹) <span className="font-normal text-slate-400">(Optional)</span>
                     </label>
                     <input
                       type="number"
                       min="0"
+                      step="0.01"
+                      placeholder="Undecided if blank"
                       value={formData.totalAmount}
                       onChange={(e) => handleTotalAmountChange(e.target.value)}
                       className="w-full border rounded-xl p-2.5 bg-white font-bold text-slate-900"
-                      required
                     />
                   </div>
 
@@ -1048,10 +1121,15 @@ function EditServiceModal({ service, onClose }) {
                     <input
                       type="number"
                       min="0"
-                      max={formData.totalAmount}
+                      max={formData.totalAmount === "" ? undefined : formData.totalAmount}
                       value={formData.paidAmount}
+                      readOnly={Array.isArray(service?.paymentHistory) && service.paymentHistory.length > 0}
                       onChange={(e) => handlePaidAmountChange(e.target.value)}
-                      className="w-full border rounded-xl p-2.5 bg-white font-bold text-emerald-700"
+                      className={`w-full border rounded-xl p-2.5 font-bold text-emerald-700 ${
+                        Array.isArray(service?.paymentHistory) && service.paymentHistory.length > 0
+                          ? "bg-slate-100 cursor-not-allowed"
+                          : "bg-white"
+                      }`}
                     />
                   </div>
 
@@ -1060,7 +1138,9 @@ function EditServiceModal({ service, onClose }) {
                       Balance Amount (₹)
                     </label>
                     <div className="w-full border rounded-xl p-2.5 bg-slate-100 font-bold text-red-600">
-                      ₹{formData.balanceAmount?.toLocaleString() || "0"}
+                      {formData.balanceAmount !== null && formData.balanceAmount !== undefined
+                        ? `₹${Number(formData.balanceAmount).toLocaleString()}`
+                        : "Not Decided"}
                     </div>
                   </div>
                 </div>
@@ -1088,17 +1168,21 @@ function EditServiceModal({ service, onClose }) {
               <div className="grid md:grid-cols-2 gap-4">
                 <div>
                   <label className="block mb-1 text-sm font-medium text-gray-700">
-                    Amount
+                    Amount (₹) <span className="text-xs font-normal text-slate-500">(Optional)</span>
                   </label>
                   <input
                     type="number"
                     name="amount"
+                    min="0"
+                    step="0.01"
                     value={formData.amount}
                     onChange={handleChange}
-                    placeholder="Amount"
+                    placeholder="Leave blank if undecided"
                     className="w-full border rounded-xl p-3"
-                    required
                   />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Leave empty if undecided; enter 0 for a confirmed ₹0 service.
+                  </p>
                 </div>
 
                 <div>

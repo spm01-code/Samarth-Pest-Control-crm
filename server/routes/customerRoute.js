@@ -5,6 +5,7 @@ import {
   getCustomer,
   updateCustomer,
   deleteCustomer,
+  bulkDeleteCustomers,
   restoreCustomer,
 } from "../controller/customerController.js";
 import { requireAdmin, blockEmployeeMutations } from "../middleware/rbacMiddleware.js";
@@ -20,6 +21,7 @@ router.get("/:id", getCustomer);
 router.post("/create", createCustomer);
 
 // Admin Only
+router.post("/bulk-delete", requireAdmin, bulkDeleteCustomers);
 router.post("/:id/restore", requireAdmin, restoreCustomer);
 router.put("/:id", requireAdmin, updateCustomer);
 router.delete("/:id", requireAdmin, deleteCustomer);

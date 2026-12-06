@@ -134,3 +134,27 @@ export const restoreCustomer = async (id, token) => {
 
   return result;
 };
+
+// BULK ARCHIVE / DELETE CUSTOMERS
+export const bulkDeleteCustomersAPI = async (ids, token) => {
+  if (!token) {
+    throw new Error("Please login to delete customers");
+  }
+
+  const res = await fetch(`${BASE_URL}/customers/bulk-delete`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ ids }),
+  });
+
+  const result = await res.json();
+
+  if (!res.ok) {
+    throw new Error(result.message || "Failed to delete customers");
+  }
+
+  return result;
+};

@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import CreateRenewalModal from "../Components/CreateRenewalModal";
 import DocumentPreviewModal from "../Components/DocumentPreviewModal";
-import { deleteRenewal, fetchRenewals } from "../slices/renewalSlice";
+import { deleteRenewal, fetchRenewals, bulkDeleteRenewals } from "../slices/renewalSlice";
 import { HiOutlineEye, HiOutlinePrinter, HiOutlineTrash } from "react-icons/hi2";
 import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
@@ -13,6 +13,12 @@ import DataTable from "../Components/DataTable";
 import { BASE_URL } from "../API/apiConfig";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
+import useBulkSelection from "../hooks/useBulkSelection";
+import {
+  BulkSelectControls,
+  BulkDeleteConfirmModal,
+} from "../Components/BulkActionBar";
+import { notifyBulkDeleteResult } from "../utils/bulkDeleteToast";
 
 function Renewals() {
   const dispatch = useDispatch();
@@ -21,6 +27,8 @@ function Renewals() {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [previewRenewalId, setPreviewRenewalId] = useState(null);
+  const [showBulkConfirm, setShowBulkConfirm] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
   const { renewals = [], loading, error } = useSelector((state) => state.renewal);
   const token = useSelector((state) => state.auth.token);
@@ -43,6 +51,34 @@ function Renewals() {
       (renewal.contractPeriod?.toLowerCase() || "").includes(searchLower)
     );
   });
+
+  const {
+    selectionMode,
+    selectedIds,
+    selectedSet,
+    selectedCount,
+    allVisibleSelected,
+    enterSelectionMode,
+    exitSelectionMode,
+    toggleOne,
+    toggleAllVisible,
+  } = useBulkSelection(filteredRenewals);
+
+  const handleConfirmBulkDelete = async () => {
+    if (isBulkDeleting || selectedCount === 0) return;
+    try {
+      setIsBulkDeleting(true);
+      const res = await dispatch(bulkDeleteRenewals(selectedIds)).unwrap();
+      notifyBulkDeleteResult(res, "contract renewals");
+      setShowBulkConfirm(false);
+      exitSelectionMode();
+      dispatch(fetchRenewals());
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to delete selected contract renewals."));
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
 
   const handleDelete = async (id) => {
     const confirmed = window.confirm("Are you sure you want to delete this contract renewal?");
@@ -78,8 +114,8 @@ function Renewals() {
         </button>
       </div>
 
-      {/* Search */}
-      <div className="bg-white rounded-xl shadow-sm p-4 mb-6">
+      {/* Search & Bulk Actions */}
+      <div className="bg-white rounded-xl shadow-sm p-4 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <input
           type="text"
           placeholder="Search by Renewal No, Customer, Phone, or Address..."
@@ -87,10 +123,39 @@ function Renewals() {
           onChange={(e) => setSearch(e.target.value)}
           className="w-full max-w-md px-4 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600 text-sm"
         />
+        {isAdmin && (
+          <BulkSelectControls
+            selectionMode={selectionMode}
+            selectedCount={selectedCount}
+            totalVisibleCount={filteredRenewals.length}
+            allVisibleSelected={allVisibleSelected}
+            onEnterSelectionMode={enterSelectionMode}
+            onExitSelectionMode={exitSelectionMode}
+            onToggleAllVisible={toggleAllVisible}
+            onDeleteSelected={() => setShowBulkConfirm(true)}
+          />
+        )}
       </div>
 
       <DataTable
         headers={[
+          ...(selectionMode
+            ? [
+                {
+                  key: "select",
+                  width: "44px",
+                  label: (
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
+                      aria-label="Select all contract renewals on page"
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                    />
+                  ),
+                },
+              ]
+            : []),
           { key: "rNo", label: "Renewal No", width: "18%" },
           { key: "customer", label: "Customer", width: "24%" },
           { key: "address", label: "Address", width: "28%" },
@@ -104,8 +169,27 @@ function Renewals() {
         minWidth="min-w-[900px]"
         hasActions={true}
       >
-        {filteredRenewals.map((renewal) => (
-          <tr key={renewal._id} className="border-t border-slate-100 hover:bg-slate-50 transition group">
+        {filteredRenewals.map((renewal) => {
+          const isSelected = selectedSet.has(String(renewal._id));
+          return (
+          <tr
+            key={renewal._id}
+            onClick={selectionMode ? () => toggleOne(renewal._id) : undefined}
+            className={`border-t border-slate-100 hover:bg-slate-50 transition group ${
+              selectionMode ? "cursor-pointer" : ""
+            } ${isSelected ? "bg-blue-50/60" : ""}`}
+          >
+            {selectionMode && (
+              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => toggleOne(renewal._id)}
+                  aria-label={`Select ${renewal.renewalNumber}`}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                />
+              </td>
+            )}
             <td className="p-3.5 font-semibold text-slate-900">
               <TooltipCell value={renewal.renewalNumber} maxWidth="max-w-[150px]" />
             </td>
@@ -160,7 +244,8 @@ function Renewals() {
               </div>
             </td>
           </tr>
-        ))}
+          );
+        })}
       </DataTable>
       <CreateRenewalModal isOpen={isOpen} onClose={() => setIsOpen(false)} />
       <DocumentPreviewModal
@@ -170,6 +255,16 @@ function Renewals() {
         iframeId="renewal-table-preview-iframe"
         iframeSrc={previewRenewalId ? `${BASE_URL}/renewals/${previewRenewalId}/pdf?token=${token}` : null}
         iframeTitle="Contract Renewal PDF Preview"
+      />
+      <BulkDeleteConfirmModal
+        isOpen={showBulkConfirm}
+        onClose={() => setShowBulkConfirm(false)}
+        onConfirm={handleConfirmBulkDelete}
+        count={selectedCount}
+        entityLabel="contract renewal"
+        entityPlural="contract renewals"
+        description="Renewals with recorded payment history will be skipped automatically to protect financial records."
+        isDeleting={isBulkDeleting}
       />
     </div>
   );

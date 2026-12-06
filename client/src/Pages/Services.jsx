@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { fetchServices } from "../slices/serviceSlice";
+import { fetchServices, bulkDeleteServices } from "../slices/serviceSlice";
 import { useNavigate, useLocation } from "react-router-dom";
 import CreateServiceModal from "../Components/CreateServiceModel";
 import { fetchCustomers } from "../slices/customerSlice";
@@ -11,12 +11,21 @@ import {
   calculateServiceDates,
   normalizeFrequency,
   isOneTimeJobService,
+  getEffectiveNextServiceDate,
 } from "../utils/serviceDateCalculator";
 import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
 import { formatPaymentBasis } from "../utils/paymentBasis";
+import useBulkSelection from "../hooks/useBulkSelection";
+import {
+  BulkSelectControls,
+  BulkDeleteConfirmModal,
+} from "../Components/BulkActionBar";
+import { notifyBulkDeleteResult } from "../utils/bulkDeleteToast";
+import { toast } from "../utils/toast";
+import { getErrorMessage } from "../utils/errorHandler";
 
 function Services({ isOneTimePage = false }) {
   const dispatch = useDispatch();
@@ -33,6 +42,8 @@ function Services({ isOneTimePage = false }) {
     isOneTimeView ? "one-time" : "all"
   );
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showBulkConfirm, setShowBulkConfirm] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
   useEffect(() => {
     setFrequencyFilter(isOneTimeView ? "one-time" : "all");
@@ -88,6 +99,38 @@ function Services({ isOneTimePage = false }) {
 
     return matchesSearch && matchesStatus && matchesFrequency;
   });
+
+  const {
+    selectionMode,
+    selectedIds,
+    selectedSet,
+    selectedCount,
+    allVisibleSelected,
+    enterSelectionMode,
+    exitSelectionMode,
+    toggleOne,
+    toggleAllVisible,
+  } = useBulkSelection(filteredServices);
+
+  useEffect(() => {
+    exitSelectionMode();
+  }, [isOneTimeView, exitSelectionMode]);
+
+  const handleConfirmBulkDelete = async () => {
+    if (isBulkDeleting || selectedCount === 0) return;
+    try {
+      setIsBulkDeleting(true);
+      const res = await dispatch(bulkDeleteServices(selectedIds)).unwrap();
+      notifyBulkDeleteResult(res, isOneTimeView ? "one time jobs" : "services");
+      setShowBulkConfirm(false);
+      exitSelectionMode();
+      dispatch(fetchServices());
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to delete selected services."));
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -191,16 +234,30 @@ function Services({ isOneTimePage = false }) {
 
       {/* Search and Frequency Filter Section */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 mb-6 space-y-3.5">
-        {/* Search Bar - Full Dedicated Row */}
-        <div className="relative w-full">
-          <FaSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
-          <input
-            type="search"
-            placeholder="Search services by name, frequency, or employee..."
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white focus:bg-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 text-sm text-slate-800 placeholder-slate-400 transition"
-          />
+        {/* Search Bar + Bulk Select */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="relative flex-1">
+            <FaSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
+            <input
+              type="search"
+              placeholder="Search services by name, frequency, or employee..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white focus:bg-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 text-sm text-slate-800 placeholder-slate-400 transition"
+            />
+          </div>
+          {isAdmin && (
+            <BulkSelectControls
+              selectionMode={selectionMode}
+              selectedCount={selectedCount}
+              totalVisibleCount={filteredServices.length}
+              allVisibleSelected={allVisibleSelected}
+              onEnterSelectionMode={enterSelectionMode}
+              onExitSelectionMode={exitSelectionMode}
+              onToggleAllVisible={toggleAllVisible}
+              onDeleteSelected={() => setShowBulkConfirm(true)}
+            />
+          )}
         </div>
 
         {/* Filters - Dedicated Full Line Under Search */}
@@ -242,6 +299,23 @@ function Services({ isOneTimePage = false }) {
       {/* Services List Table */}
       <DataTable
             headers={[
+              ...(selectionMode
+                ? [
+                    {
+                      key: "select",
+                      width: "44px",
+                      label: (
+                        <input
+                          type="checkbox"
+                          checked={allVisibleSelected}
+                          onChange={toggleAllVisible}
+                          aria-label="Select all services on page"
+                          className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                        />
+                      ),
+                    },
+                  ]
+                : []),
               { key: "customerOrJob", label: customerHeader, width: "18%" },
               { key: "service", label: "Service Name", width: "18%" },
               { key: "freq", label: "Frequency", width: "12%" },
@@ -256,12 +330,34 @@ function Services({ isOneTimePage = false }) {
             emptyMessage="No Services Found"
             minWidth="min-w-[1100px]"
           >
-            {filteredServices.map((service) => (
+            {filteredServices.map((service) => {
+              const isSelected = selectedSet.has(String(service._id));
+              return (
               <tr
                 key={service._id}
-                className="border-t border-slate-100 hover:bg-slate-50 cursor-pointer transition"
-                onClick={() => navigate(`/services/${service._id}`)}
+                className={`border-t border-slate-100 hover:bg-slate-50 cursor-pointer transition ${
+                  isSelected ? "bg-blue-50/60" : ""
+                }`}
+                onClick={() =>
+                  selectionMode
+                    ? toggleOne(service._id)
+                    : navigate(`/services/${service._id}`)
+                }
               >
+                {selectionMode && (
+                  <td
+                    className="p-3.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleOne(service._id)}
+                      aria-label={`Select ${service.serviceName}`}
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                    />
+                  </td>
+                )}
                 <td className="p-3.5 font-medium text-slate-900">
                   {frequencyFilter === "one-time" ? (
                     <div className="flex flex-col items-start gap-0.5">
@@ -337,9 +433,7 @@ function Services({ isOneTimePage = false }) {
               ) : (
                 <span className="whitespace-nowrap">
                   {formatDate(
-                    service.serviceDate && service.frequency
-                      ? calculateServiceDates(service.serviceDate, service.frequency).nextServiceDate
-                      : service.nextServiceDate,
+                    getEffectiveNextServiceDate(service),
                     "No Upcoming Service"
                   )}
                 </span>
@@ -347,7 +441,11 @@ function Services({ isOneTimePage = false }) {
             </td>
 
             <td className="p-3.5 font-semibold text-slate-900 whitespace-nowrap">
-              <div>Rs. {service.amount?.toLocaleString() || "0"}</div>
+              {service.amount !== null && service.amount !== undefined ? (
+                <div>Rs. {Number(service.amount).toLocaleString()}</div>
+              ) : (
+                <div className="text-xs font-semibold text-amber-700">Not Decided</div>
+              )}
               <div className="text-[11px] font-normal text-slate-500">
                 {formatPaymentBasis(service.paymentBasis)}
               </div>
@@ -363,7 +461,8 @@ function Services({ isOneTimePage = false }) {
               </span>
             </td>
           </tr>
-        ))}
+              );
+            })}
       </DataTable>
 
       {showCreateModal && (
@@ -372,6 +471,17 @@ function Services({ isOneTimePage = false }) {
           initialFrequency={isOneTimeView ? "one-time" : "monthly"}
         />
       )}
+
+      <BulkDeleteConfirmModal
+        isOpen={showBulkConfirm}
+        onClose={() => setShowBulkConfirm(false)}
+        onConfirm={handleConfirmBulkDelete}
+        count={selectedCount}
+        entityLabel={isOneTimeView ? "one time job" : "service"}
+        entityPlural={isOneTimeView ? "one time jobs" : "services"}
+        description="Services with recorded payments or linked active invoices will be skipped automatically to preserve financial and billing integrity."
+        isDeleting={isBulkDeleting}
+      />
     </div>
   );
 }

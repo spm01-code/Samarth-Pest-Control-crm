@@ -9,6 +9,7 @@ import {
   createEmployeeAPI,
   updateEmployeeAPI,
   deleteEmployeeAPI,
+  bulkDeleteEmployeesAPI,
 } from "../API/employeesAPI";
 
 // FETCH ALL EMPLOYEES
@@ -84,6 +85,19 @@ export const deleteEmployee = createAsyncThunk(
       await deleteEmployeeAPI(id, token);
 
       return id;
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  }
+);
+
+// BULK DELETE EMPLOYEES
+export const bulkDeleteEmployees = createAsyncThunk(
+  "employee/bulkDeleteEmployees",
+  async (ids, thunkAPI) => {
+    try {
+      const token = thunkAPI.getState().auth.token;
+      return await bulkDeleteEmployeesAPI(ids, token);
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -195,7 +209,18 @@ const employeeSlice = createSlice({
             state.employee = null;
           }
         }
-      );
+      )
+
+      // BULK DELETE EMPLOYEES
+      .addCase(bulkDeleteEmployees.fulfilled, (state, action) => {
+        const deletedIds = action.payload?.deletedIds || [];
+        if (deletedIds.length > 0) {
+          const deletedSet = new Set(deletedIds.map(String));
+          state.employees = state.employees.filter(
+            (emp) => !deletedSet.has(String(emp._id))
+          );
+        }
+      });
   },
 });
 

@@ -1,4 +1,5 @@
 ﻿import Customer from "../model/customerModel.js";
+import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
 import {
   getPrefixFromName,
   allocateSmallestJobNo,
@@ -259,4 +260,42 @@ export const restoreCustomer = async (req, res) => {
       message: error.message,
     });
   }
+};
+
+// Bulk Archive Customers (follows soft-delete policy and releases Job Numbers)
+export const bulkDeleteCustomers = async (req, res) => {
+  return executeBulkDelete({
+    req,
+    res,
+    Model: Customer,
+    moduleName: "Customers",
+    entityLabel: "Customer",
+    validateItem: async (customer) => {
+      if (customer.isArchived) {
+        return {
+          canDelete: false,
+          label: customer.fullName || customer.jobNo || String(customer._id),
+          reason: "Customer is already archived",
+        };
+      }
+      return { canDelete: true };
+    },
+    performDelete: async (customer, session) => {
+      const releasedJobNo = customer.jobNo;
+      if (releasedJobNo) {
+        await releaseJobNo(
+          releasedJobNo,
+          customer._id,
+          "Customer archived via bulk delete action",
+          session
+        );
+      }
+      customer.isArchived = true;
+      customer.archivedAt = new Date();
+      customer.archivedJobNo = releasedJobNo || customer.archivedJobNo || "";
+      customer.status = "inactive";
+      customer.jobNo = undefined;
+      await customer.save(session ? { session } : {});
+    },
+  });
 };

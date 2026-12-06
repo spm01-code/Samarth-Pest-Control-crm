@@ -2,17 +2,21 @@ import mongoose from "mongoose";
 import Service from "../model/serviceModel.js";
 import Customer from "../model/customerModel.js";
 import Employee from "../model/employeeModel.js";
+import Invoice from "../model/invoiceModel.js";
 import {
   calculateServiceDates,
   normalizeFrequency,
   isMultiDateFrequency,
   isOneTimeJobService,
   parseToUtcDate,
+  pickNextServiceDate,
+  recalculateUpcomingDatesFromIndex,
 } from "../utils/serviceDateCalculator.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { generateOneTimeJobDocx } from "../utils/docGenerator.js";
 import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { parsePaymentBasis } from "../utils/paymentBasisHelper.js";
+import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
 
 export const getIndiaDateBoundaries = () => {
   const dateParts = new Intl.DateTimeFormat("en-GB", {
@@ -34,6 +38,106 @@ export const getIndiaDateBoundaries = () => {
   return { today, tomorrow };
 };
 
+/**
+ * Resolves the agreed service total amount, preserving `null` for undecided amounts
+ * and distinguishing it from a confirmed ₹0 service.
+ */
+export const resolveAgreedServiceAmount = (doc) => {
+  if (!doc) return null;
+  const rawAmt = doc.amount;
+  const rawTotal = doc.totalAmount;
+
+  if (rawAmt !== null && rawAmt !== undefined && rawAmt !== "") {
+    const n = Number(rawAmt);
+    if (Number.isFinite(n)) {
+      // Backward compatibility: legacy One Time Jobs that only set totalAmount > 0 while leaving amount 0
+      if (n === 0 && rawTotal !== null && rawTotal !== undefined && Number(rawTotal) > 0) {
+        return Number(rawTotal);
+      }
+      return n;
+    }
+  }
+
+  if (rawTotal !== null && rawTotal !== undefined && rawTotal !== "" && Number(rawTotal) > 0) {
+    const t = Number(rawTotal);
+    if (Number.isFinite(t)) return t;
+  }
+
+  return null;
+};
+
+/**
+ * Sorts paymentHistory chronologically and recalculates running balances,
+ * paidAmount, balanceAmount, and paymentStatus consistently across all service types.
+ */
+export const recalculateServicePayments = (target, { forceLedgerSum = false } = {}) => {
+  if (!target) return target;
+  const total = resolveAgreedServiceAmount(target);
+  const history = Array.isArray(target.paymentHistory) ? [...target.paymentHistory] : [];
+
+  const sorted = history.sort((a, b) => {
+    const ta = new Date(a.paymentDate || a.date || a.recordedAt || 0).getTime();
+    const tb = new Date(b.paymentDate || b.date || b.recordedAt || 0).getTime();
+    if (ta !== tb) return ta - tb;
+    const ra = new Date(a.recordedAt || 0).getTime();
+    const rb = new Date(b.recordedAt || 0).getTime();
+    return ra - rb;
+  });
+
+  let runningPaid = 0;
+  const normalizedHistory = sorted.map((entry) => {
+    const plain = entry && typeof entry.toObject === "function" ? entry.toObject() : { ...entry };
+    const amt = Number(plain.amount ?? plain.receivedAmount ?? 0);
+    runningPaid += amt;
+    const balAfter = total !== null ? Math.max(0, total - runningPaid) : 0;
+    const pDate = plain.paymentDate || plain.date || plain.recordedAt || new Date();
+    const pMode = plain.paymentMode || plain.mode || "Cash";
+    const pNote = plain.note ?? plain.remark ?? "";
+
+    return {
+      ...plain,
+      amount: amt,
+      receivedAmount: amt,
+      paymentDate: pDate,
+      date: pDate,
+      paymentMode: pMode,
+      mode: pMode,
+      transactionId: plain.transactionId || "",
+      note: pNote,
+      remark: pNote,
+      balance: balAfter,
+      balanceAfter: balAfter,
+      recordedAt: plain.recordedAt || pDate,
+    };
+  });
+
+  const effectivePaid =
+    normalizedHistory.length > 0 || forceLedgerSum
+      ? runningPaid
+      : Number(target.paidAmount || 0);
+
+  const effectiveBalance = total !== null ? Math.max(0, total - effectivePaid) : null;
+  const effectiveStatus =
+    total !== null && effectivePaid >= total && total > 0
+      ? "Paid"
+      : effectivePaid > 0
+      ? "Partially Paid"
+      : "Unpaid";
+
+  target.totalAmount = total;
+  target.paidAmount = effectivePaid;
+  target.balanceAmount = effectiveBalance;
+  target.paymentStatus = effectiveStatus;
+  target.paymentHistory = normalizedHistory;
+
+  if (isOneTimeJobService(target) && Array.isArray(target.serviceOccurrences) && target.serviceOccurrences.length > 0) {
+    target.serviceOccurrences[0].paymentStatus = effectiveStatus;
+    target.serviceOccurrences[0].amount = total !== null ? total : 0;
+  }
+
+  return target;
+};
+
 const ensureUpcomingDates = (service) => {
   if (!service) return service;
   const doc = service.toObject ? service.toObject() : { ...service };
@@ -43,15 +147,20 @@ const ensureUpcomingDates = (service) => {
     doc.upcomingServiceDates = [];
     doc.nextServiceDate = null;
   } else if (doc.serviceDate && doc.frequency) {
-    const { upcomingServiceDates, nextServiceDate } = calculateServiceDates(
-      doc.serviceDate,
-      doc.frequency,
-      today
-    );
-    if (!Array.isArray(doc.upcomingServiceDates) || doc.upcomingServiceDates.length === 0) {
+    if (Array.isArray(doc.upcomingServiceDates) && doc.upcomingServiceDates.length > 0) {
+      const parsedUpcoming = doc.upcomingServiceDates
+        .map((d) => parseToUtcDate(d))
+        .filter(Boolean);
+      doc.nextServiceDate = pickNextServiceDate(parsedUpcoming, today);
+    } else {
+      const { upcomingServiceDates, nextServiceDate } = calculateServiceDates(
+        doc.serviceDate,
+        doc.frequency,
+        today
+      );
       doc.upcomingServiceDates = upcomingServiceDates;
+      doc.nextServiceDate = nextServiceDate;
     }
-    doc.nextServiceDate = nextServiceDate;
   }
 
   // Ensure consistent customerName on output
@@ -67,29 +176,13 @@ const ensureUpcomingDates = (service) => {
     }
   }
 
-  // Ensure One Time Job payment and occurrence structure backward compatibility
+  // Normalize payment summary & ledger across ALL service types
+  recalculateServicePayments(doc);
+  doc.isAmountDecided = doc.totalAmount !== null && doc.totalAmount !== undefined;
+
+  // Ensure One Time Job occurrence structure backward compatibility
   const isOneTime = isOneTimeJobService(doc);
   if (isOneTime) {
-    if (doc.totalAmount === undefined || doc.totalAmount === null || doc.totalAmount === 0) {
-      doc.totalAmount = Number(doc.amount || 0);
-    }
-    if (doc.paidAmount === undefined || doc.paidAmount === null) {
-      doc.paidAmount = 0;
-    }
-    if (doc.balanceAmount === undefined || doc.balanceAmount === null) {
-      doc.balanceAmount = Math.max(0, doc.totalAmount - doc.paidAmount);
-    }
-    if (!doc.paymentStatus) {
-      doc.paymentStatus =
-        doc.paidAmount >= doc.totalAmount && doc.totalAmount > 0
-          ? "Paid"
-          : doc.paidAmount > 0
-          ? "Partially Paid"
-          : "Unpaid";
-    }
-    if (!Array.isArray(doc.paymentHistory)) {
-      doc.paymentHistory = [];
-    }
     if (!Array.isArray(doc.serviceOccurrences) || doc.serviceOccurrences.length === 0) {
       doc.serviceOccurrences = [
         {
@@ -100,7 +193,7 @@ const ensureUpcomingDates = (service) => {
           serviceTime: doc.serviceTime || "",
           operatorName: doc.operatorName || (doc.employee?.fullName) || "",
           employee: doc.employee || null,
-          amount: doc.totalAmount || doc.amount || 0,
+          amount: doc.totalAmount ?? doc.amount ?? 0,
           paymentStatus: doc.paymentStatus || "Unpaid",
           clientSignature: doc.clientSignature || "",
           remark: doc.remark || "",
@@ -114,8 +207,8 @@ const ensureUpcomingDates = (service) => {
 
 /**
  * Computes authoritative nextServiceDate, missing upcomingServiceDates, and status
- * updates for a service record using calculateServiceDates without touching
- * non-empty legacy schedules or billing fields.
+ * updates for a service record using stored upcomingServiceDates when available
+ * or calculateServiceDates when empty.
  */
 export const computeAuthoritativeServiceSync = (srv, today, tomorrow) => {
   const todayMs = today.getTime();
@@ -129,15 +222,22 @@ export const computeAuthoritativeServiceSync = (srv, today, tomorrow) => {
     if (!srv.serviceDate || !srv.frequency) {
       return { skipped: true, updates: {}, authNext: null };
     }
-    const calculated = calculateServiceDates(
-      srv.serviceDate,
-      srv.frequency,
-      today,
-    );
-    authNext = calculated?.nextServiceDate ?? null;
-    authUpcoming = Array.isArray(calculated?.upcomingServiceDates)
-      ? calculated.upcomingServiceDates
-      : [];
+    if (Array.isArray(srv.upcomingServiceDates) && srv.upcomingServiceDates.length > 0) {
+      authUpcoming = srv.upcomingServiceDates
+        .map((d) => parseToUtcDate(d))
+        .filter(Boolean);
+      authNext = pickNextServiceDate(authUpcoming, today);
+    } else {
+      const calculated = calculateServiceDates(
+        srv.serviceDate,
+        srv.frequency,
+        today,
+      );
+      authNext = calculated?.nextServiceDate ?? null;
+      authUpcoming = Array.isArray(calculated?.upcomingServiceDates)
+        ? calculated.upcomingServiceDates
+        : [];
+    }
   }
 
   const existingNextMs = srv.nextServiceDate
@@ -336,37 +436,83 @@ export const createService = async (req, res) => {
       delete payload.employee;
     }
 
+    // Sanitize amount (Optional: null = undecided, 0 = confirmed ₹0, >0 = agreed amount)
+    const rawCreateAmount =
+      payload.amount !== undefined ? payload.amount : payload.totalAmount;
+    if (rawCreateAmount === undefined || rawCreateAmount === null || rawCreateAmount === "") {
+      payload.amount = null;
+      payload.totalAmount = null;
+    } else {
+      const parsedAmount = Number(rawCreateAmount);
+      if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+        return res.status(400).json({
+          message: "Service amount must be a valid non-negative number",
+        });
+      }
+      payload.amount = parsedAmount;
+      payload.totalAmount = parsedAmount;
+    }
+
+    // Initialize payment tracking across ALL service types
+    const initialPaid = Number(payload.paidAmount || 0);
+    if (!Number.isFinite(initialPaid) || initialPaid < 0) {
+      return res.status(400).json({
+        message: "Paid amount must be a valid non-negative number",
+      });
+    }
+    if (payload.totalAmount !== null && initialPaid > payload.totalAmount) {
+      return res.status(400).json({
+        message: `Paid amount (₹${initialPaid}) cannot exceed total amount (₹${payload.totalAmount})`,
+      });
+    }
+
+    payload.paidAmount = initialPaid;
+    payload.balanceAmount =
+      payload.totalAmount !== null
+        ? Math.max(0, payload.totalAmount - initialPaid)
+        : null;
+    payload.paymentStatus =
+      payload.totalAmount !== null &&
+      payload.balanceAmount === 0 &&
+      payload.totalAmount > 0
+        ? "Paid"
+        : initialPaid > 0
+        ? "Partially Paid"
+        : "Unpaid";
+
+    if (
+      initialPaid > 0 &&
+      (!Array.isArray(payload.paymentHistory) || payload.paymentHistory.length === 0)
+    ) {
+      const recordedBy = req.user?._id || req.admin?._id;
+      const recordedByName = req.user?.name || req.admin?.name || "";
+      const balAfter = payload.balanceAmount ?? 0;
+      const now = new Date();
+      payload.paymentHistory = [
+        {
+          receivedAmount: initialPaid,
+          amount: initialPaid,
+          date: now,
+          paymentDate: now,
+          mode: payload.paymentMethod || "Cash",
+          paymentMode: payload.paymentMethod || "Cash",
+          balance: balAfter,
+          balanceAfter: balAfter,
+          remark: "Initial Payment",
+          note: "Initial Payment",
+          ...(recordedBy ? { recordedBy } : {}),
+          recordedByName,
+          recordedAt: now,
+        },
+      ];
+    }
+
     // One Time Job preparation
     if (isOneTime) {
       // Requirement 2: Remove Description, Remark and Payment Details from One Time Job creation
       delete payload.desc;
       delete payload.remark;
       delete payload.paymentDetails;
-
-      // Requirement 4: One Time Job payment tracking initialization
-      const amountVal = Number(payload.amount || 0);
-      payload.totalAmount = Number(payload.totalAmount ?? amountVal);
-      const initialPaid = Number(payload.paidAmount || 0);
-      payload.paidAmount = initialPaid;
-      payload.balanceAmount = Math.max(0, payload.totalAmount - initialPaid);
-      payload.paymentStatus =
-        payload.balanceAmount === 0 && payload.totalAmount > 0
-          ? "Paid"
-          : initialPaid > 0
-          ? "Partially Paid"
-          : "Unpaid";
-
-      if (initialPaid > 0 && (!payload.paymentHistory || payload.paymentHistory.length === 0)) {
-        payload.paymentHistory = [
-          {
-            receivedAmount: initialPaid,
-            date: new Date(),
-            mode: payload.paymentMethod || "Cash",
-            balance: payload.balanceAmount,
-            remark: "Initial Payment",
-          },
-        ];
-      }
 
       // Requirement 4A: Initialize 1st service entry (only ONE service entry required during initial creation)
       if (!Array.isArray(payload.serviceOccurrences) || payload.serviceOccurrences.length === 0) {
@@ -378,7 +524,7 @@ export const createService = async (req, res) => {
             serviceTime: payload.serviceTime || "",
             operatorName: payload.operatorName || "",
             employee: payload.employee || null,
-            amount: amountVal,
+            amount: payload.totalAmount ?? 0,
             paymentStatus: payload.paymentStatus,
             clientSignature: payload.clientSignature || "",
             remark: "",
@@ -725,38 +871,65 @@ export const updateService = async (req, res) => {
         payload.jobNo = existingService.jobNo;
         payload.documentNumber = existingService.documentNumber || existingService.jobNo;
       }
-
-      // One Time Job payment calculations
-      const totalVal = Number(
-        payload.totalAmount ??
-        payload.amount ??
-        existingService.totalAmount ??
-        existingService.amount ??
-        0
-      );
-      payload.totalAmount = totalVal;
-      payload.amount = totalVal;
-
-      let paidVal = Number(
-        payload.paidAmount ?? existingService.paidAmount ?? 0
-      );
-      if (Array.isArray(payload.paymentHistory)) {
-        paidVal = payload.paymentHistory.reduce(
-          (sum, p) => sum + Number(p.receivedAmount || 0),
-          0
-        );
-      }
-      payload.paidAmount = paidVal;
-      payload.balanceAmount = Math.max(0, totalVal - paidVal);
-      payload.paymentStatus =
-        payload.balanceAmount === 0 && totalVal > 0
-          ? "Paid"
-          : paidVal > 0
-          ? "Partially Paid"
-          : "Unpaid";
     } else if (payload.jobNo === "") {
       // Omit empty jobNo on non-one-time services to prevent sparse index collision
       delete payload.jobNo;
+    }
+
+    // Unified amount & payment summary recalculation across ALL service types
+    const hasAmountField =
+      Object.hasOwn(payload, "amount") || Object.hasOwn(payload, "totalAmount");
+    let resolvedTotal = resolveAgreedServiceAmount(existingService);
+
+    if (hasAmountField) {
+      const incomingAmtRaw = Object.hasOwn(payload, "amount")
+        ? payload.amount
+        : payload.totalAmount;
+      if (incomingAmtRaw === undefined || incomingAmtRaw === null || incomingAmtRaw === "") {
+        resolvedTotal = null;
+        payload.amount = null;
+        payload.totalAmount = null;
+      } else {
+        const parsedAmt = Number(incomingAmtRaw);
+        if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+          return res.status(400).json({
+            message: "Service amount must be a valid non-negative number",
+          });
+        }
+        resolvedTotal = parsedAmt;
+        payload.amount = parsedAmt;
+        payload.totalAmount = parsedAmt;
+      }
+    } else {
+      payload.totalAmount = resolvedTotal;
+    }
+
+    const baseHistory = Array.isArray(payload.paymentHistory)
+      ? payload.paymentHistory
+      : Array.isArray(existingService.paymentHistory)
+      ? existingService.paymentHistory
+      : [];
+
+    if (baseHistory.length > 0 || hasAmountField || Object.hasOwn(payload, "paidAmount")) {
+      const calcTarget = {
+        frequency: effectiveFreq,
+        amount: resolvedTotal,
+        totalAmount: resolvedTotal,
+        paidAmount:
+          baseHistory.length > 0
+            ? undefined
+            : payload.paidAmount ?? existingService.paidAmount ?? 0,
+        paymentHistory: baseHistory,
+      };
+      recalculateServicePayments(calcTarget, {
+        forceLedgerSum: baseHistory.length > 0,
+      });
+      payload.paidAmount = calcTarget.paidAmount;
+      payload.balanceAmount = calcTarget.balanceAmount;
+      payload.paymentStatus = calcTarget.paymentStatus;
+      if (baseHistory.length > 0) {
+        payload.paymentHistory = calcTarget.paymentHistory;
+      }
     }
 
     // Sanitize serviceOccurrences if provided
@@ -827,7 +1000,7 @@ export const updateService = async (req, res) => {
       payload.serviceDate = incomingStartUtc;
     }
 
-    const { today } = getIndiaDateBoundaries();
+    const { today, tomorrow } = getIndiaDateBoundaries();
 
     if (isOneTime) {
       payload.nextServiceDate = null;
@@ -840,15 +1013,67 @@ export const updateService = async (req, res) => {
       );
       payload.upcomingServiceDates = upcomingServiceDates;
       payload.nextServiceDate = nextServiceDate;
+    } else if (Array.isArray(payload.upcomingServiceDates) && payload.upcomingServiceDates.length > 0) {
+      const startUtc = parseToUtcDate(effectiveDate);
+      const parsedUpcoming = [];
+      const seenMs = new Set(startUtc ? [startUtc.getTime()] : []);
+
+      for (const rawDate of payload.upcomingServiceDates) {
+        const parsed = parseToUtcDate(rawDate);
+        if (!parsed) {
+          return res.status(400).json({
+            message: "Invalid date in upcomingServiceDates.",
+          });
+        }
+        const ms = parsed.getTime();
+        if (seenMs.has(ms)) {
+          return res.status(400).json({
+            message: "Duplicate service dates are not allowed in upcomingServiceDates.",
+          });
+        }
+        seenMs.add(ms);
+        parsedUpcoming.push(parsed);
+      }
+
+      payload.upcomingServiceDates = parsedUpcoming;
+      const authoritativeNext = pickNextServiceDate(parsedUpcoming, today);
+      payload.nextServiceDate = authoritativeNext;
+
+      const effectiveStatus = payload.status || existingService.status;
+      if (
+        effectiveStatus !== "completed" &&
+        effectiveStatus !== "cancelled" &&
+        authoritativeNext
+      ) {
+        const nextMs = authoritativeNext.getTime();
+        if (nextMs < today.getTime()) {
+          payload.status = "expired";
+        } else if (nextMs < tomorrow.getTime()) {
+          payload.status = "due";
+        } else if (effectiveStatus === "expired" || effectiveStatus === "due") {
+          payload.status = "active";
+        }
+      }
     } else {
       // Preserve existing historical upcomingServiceDates when serviceDate/frequency didn't change,
       // while healing nextServiceDate if stored value conflicts with authoritative schedule.
       delete payload.upcomingServiceDates;
-      const { nextServiceDate: authoritativeNext } = calculateServiceDates(
-        effectiveDate,
-        effectiveFreq,
-        today
-      );
+      let authoritativeNext = null;
+      if (
+        Array.isArray(existingService.upcomingServiceDates) &&
+        existingService.upcomingServiceDates.length > 0
+      ) {
+        const parsedExisting = existingService.upcomingServiceDates
+          .map((d) => parseToUtcDate(d))
+          .filter(Boolean);
+        authoritativeNext = pickNextServiceDate(parsedExisting, today);
+      } else {
+        authoritativeNext = calculateServiceDates(
+          effectiveDate,
+          effectiveFreq,
+          today
+        ).nextServiceDate;
+      }
       const existingNextUtc = parseToUtcDate(existingService.nextServiceDate);
       const existingTime = existingNextUtc ? existingNextUtc.getTime() : null;
       const authTime = authoritativeNext ? authoritativeNext.getTime() : null;
@@ -881,16 +1106,145 @@ export const updateService = async (req, res) => {
   }
 };
 
+// Edit an individual upcoming service date with automatic recalculation of subsequent dates
+export const updateServiceUpcomingDate = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { index, newDate } = req.body || {};
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: "Invalid service ID" });
+    }
+
+    const service = await Service.findById(id);
+    if (!service) {
+      return res.status(404).json({ success: false, message: "Service not found" });
+    }
+
+    if (isOneTimeJobService(service)) {
+      return res.status(400).json({
+        success: false,
+        message: "One Time Job services do not have recurring upcoming dates",
+      });
+    }
+
+    const { today, tomorrow } = getIndiaDateBoundaries();
+    let currentUpcoming = Array.isArray(service.upcomingServiceDates)
+      ? service.upcomingServiceDates.filter(Boolean)
+      : [];
+
+    if (currentUpcoming.length === 0 && service.serviceDate && service.frequency) {
+      currentUpcoming = calculateServiceDates(
+        service.serviceDate,
+        service.frequency,
+        today
+      ).upcomingServiceDates;
+    }
+
+    const result = recalculateUpcomingDatesFromIndex(
+      service.serviceDate,
+      currentUpcoming,
+      index,
+      newDate,
+      service.frequency,
+      today
+    );
+
+    if (!result.valid) {
+      return res.status(400).json({
+        success: false,
+        message: result.error,
+      });
+    }
+
+    service.upcomingServiceDates = result.upcomingServiceDates;
+    service.nextServiceDate = result.nextServiceDate;
+
+    if (
+      service.status !== "completed" &&
+      service.status !== "cancelled" &&
+      result.nextServiceDate
+    ) {
+      const nextMs = result.nextServiceDate.getTime();
+      if (nextMs < today.getTime()) {
+        service.status = "expired";
+      } else if (nextMs < tomorrow.getTime()) {
+        service.status = "due";
+      } else if (service.status === "expired" || service.status === "due") {
+        service.status = "active";
+      }
+    }
+
+    await service.save();
+
+    const populated = await Service.findById(id)
+      .populate("customer")
+      .populate("employee", "fullName role phone")
+      .populate("serviceOccurrences.employee", "fullName role phone");
+
+    return res.status(200).json({
+      success: true,
+      message: "Upcoming service date updated and subsequent dates recalculated",
+      service: ensureUpcomingDates(populated),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+const validateServiceDeletion = async (serviceDoc) => {
+  const linkedInvoice = await Invoice.findOne({
+    services: serviceDoc._id,
+    isDeleted: false,
+  })
+    .select("invoiceNumber")
+    .lean();
+
+  if (linkedInvoice) {
+    return {
+      canDelete: false,
+      label: serviceDoc.serviceName || serviceDoc.jobNo || String(serviceDoc._id),
+      reason: `Linked to active invoice ${linkedInvoice.invoiceNumber}`,
+    };
+  }
+
+  const hasPayments =
+    (Array.isArray(serviceDoc.paymentHistory) && serviceDoc.paymentHistory.length > 0) ||
+    Number(serviceDoc.paidAmount || 0) > 0;
+
+  if (hasPayments) {
+    return {
+      canDelete: false,
+      label: serviceDoc.serviceName || serviceDoc.jobNo || String(serviceDoc._id),
+      reason: "Cannot delete service with recorded payment transactions",
+    };
+  }
+
+  return { canDelete: true };
+};
+
 // Delete Service
 export const deleteService = async (req, res) => {
   try {
-    const deletedService = await Service.findByIdAndDelete(req.params.id);
+    const existing = await Service.findById(req.params.id);
 
-    if (!deletedService) {
+    if (!existing) {
       return res.status(404).json({
         message: "Service Not Found",
       });
     }
+
+    const check = await validateServiceDeletion(existing);
+    if (!check.canDelete) {
+      return res.status(400).json({
+        message: check.reason,
+      });
+    }
+
+    await Service.findByIdAndDelete(req.params.id);
 
     res.status(200).json({
       message: "Service Deleted",
@@ -900,6 +1254,21 @@ export const deleteService = async (req, res) => {
       message: error.message,
     });
   }
+};
+
+// Bulk Delete Services (including One Time Jobs)
+export const bulkDeleteServices = async (req, res) => {
+  return executeBulkDelete({
+    req,
+    res,
+    Model: Service,
+    moduleName: "Services",
+    entityLabel: "Service",
+    validateItem: validateServiceDeletion,
+    performDelete: async (doc, session) => {
+      await Service.deleteOne({ _id: doc._id }, session ? { session } : {});
+    },
+  });
 };
 
 // Generate Service Paper DOCX
@@ -1001,7 +1370,7 @@ export const generateServicePdf = async (req, res) => {
   }
 };
 
-// Record Payment for One Time Job
+// Record Payment across ALL Service Types
 export const recordServicePayment = async (req, res) => {
   try {
     const { id } = req.params;
@@ -1009,9 +1378,11 @@ export const recordServicePayment = async (req, res) => {
     const rawDate = req.body.date ?? req.body.paymentDate;
     const rawMode = req.body.mode ?? req.body.paymentMode;
     const rawRemark = req.body.remark ?? req.body.note;
+    const rawTxnId = req.body.transactionId ?? req.body.referenceId ?? "";
+    const clientRequestId = req.body.clientRequestId ? String(req.body.clientRequestId).trim() : "";
 
     const amountNum = Number(rawAmount);
-    if (!amountNum || amountNum <= 0 || isNaN(amountNum)) {
+    if (!amountNum || amountNum <= 0 || Number.isNaN(amountNum)) {
       return res.status(400).json({
         success: false,
         message: "Payment amount must be greater than 0",
@@ -1026,7 +1397,32 @@ export const recordServicePayment = async (req, res) => {
       });
     }
 
-    const effectiveTotal = Number(service.totalAmount ?? service.amount ?? 0);
+    if (
+      clientRequestId &&
+      Array.isArray(service.paymentHistory) &&
+      service.paymentHistory.some((p) => p.clientRequestId === clientRequestId)
+    ) {
+      const populatedDup = await Service.findById(id)
+        .populate("customer")
+        .populate("employee", "fullName role phone")
+        .populate("serviceOccurrences.employee", "fullName role phone");
+      return res.status(200).json({
+        success: true,
+        duplicate: true,
+        message: "Payment already recorded",
+        service: ensureUpcomingDates(populatedDup),
+      });
+    }
+
+    const effectiveTotal = resolveAgreedServiceAmount(service);
+    if (effectiveTotal === null) {
+      return res.status(400).json({
+        success: false,
+        message: "Service amount is not decided yet. Please set the agreed amount before recording payments.",
+      });
+    }
+
+    recalculateServicePayments(service);
     const currentPaid = Number(service.paidAmount ?? 0);
     const currentBalance = Math.max(0, effectiveTotal - currentPaid);
 
@@ -1037,11 +1433,16 @@ export const recordServicePayment = async (req, res) => {
       });
     }
 
-    const newPaid = currentPaid + amountNum;
-    const newBalance = Math.max(0, effectiveTotal - newPaid);
-    const newStatus = newPaid >= effectiveTotal ? "Paid" : "Partially Paid";
-
     const paymentDateVal = rawDate ? new Date(rawDate) : new Date();
+    if (Number.isNaN(paymentDateVal.getTime())) {
+      return res.status(400).json({
+        success: false,
+        message: "Please provide a valid payment date",
+      });
+    }
+
+    const recordedBy = req.user?._id || req.admin?._id;
+    const recordedByName = req.user?.name || req.admin?.name || "";
 
     const paymentEntry = {
       receivedAmount: amountNum,
@@ -1050,20 +1451,22 @@ export const recordServicePayment = async (req, res) => {
       paymentDate: paymentDateVal,
       mode: rawMode || "Cash",
       paymentMode: rawMode || "Cash",
-      balance: newBalance,
-      balanceAfter: newBalance,
+      transactionId: rawTxnId ? String(rawTxnId).trim() : "",
+      balance: 0,
+      balanceAfter: 0,
       remark: rawRemark ? String(rawRemark).trim() : "",
       note: rawRemark ? String(rawRemark).trim() : "",
+      ...(recordedBy ? { recordedBy } : {}),
+      recordedByName,
+      ...(clientRequestId ? { clientRequestId } : {}),
       recordedAt: new Date(),
     };
 
-    service.paidAmount = newPaid;
-    service.balanceAmount = newBalance;
-    service.paymentStatus = newStatus;
     if (!Array.isArray(service.paymentHistory)) {
       service.paymentHistory = [];
     }
     service.paymentHistory.push(paymentEntry);
+    recalculateServicePayments(service, { forceLedgerSum: true });
 
     await service.save();
 
@@ -1075,6 +1478,141 @@ export const recordServicePayment = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Payment recorded successfully",
+      service: ensureUpcomingDates(populated),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+// Update an individual payment entry on a service
+export const updateServicePayment = async (req, res) => {
+  try {
+    const { id, paymentId } = req.params;
+    const rawAmount = req.body.receivedAmount ?? req.body.amount;
+    const rawDate = req.body.date ?? req.body.paymentDate;
+    const rawMode = req.body.mode ?? req.body.paymentMode;
+    const rawRemark = req.body.remark ?? req.body.note;
+    const rawTxnId = req.body.transactionId ?? req.body.referenceId;
+
+    const service = await Service.findById(id);
+    if (!service) {
+      return res.status(404).json({ success: false, message: "Service not found" });
+    }
+
+    const entryIndex = (service.paymentHistory || []).findIndex(
+      (p) => String(p._id) === String(paymentId)
+    );
+    if (entryIndex === -1) {
+      return res.status(404).json({ success: false, message: "Payment record not found" });
+    }
+
+    const existingEntry = service.paymentHistory[entryIndex];
+    const newAmount =
+      rawAmount !== undefined ? Number(rawAmount) : Number(existingEntry.amount ?? existingEntry.receivedAmount ?? 0);
+
+    if (!newAmount || newAmount <= 0 || Number.isNaN(newAmount)) {
+      return res.status(400).json({
+        success: false,
+        message: "Payment amount must be greater than 0",
+      });
+    }
+
+    const effectiveTotal = resolveAgreedServiceAmount(service);
+    const otherPaid = (service.paymentHistory || []).reduce((sum, p, idx) => {
+      if (idx === entryIndex) return sum;
+      return sum + Number(p.amount ?? p.receivedAmount ?? 0);
+    }, 0);
+
+    if (effectiveTotal !== null && otherPaid + newAmount > effectiveTotal) {
+      const maxAllowed = Math.max(0, effectiveTotal - otherPaid);
+      return res.status(400).json({
+        success: false,
+        message: `Updated payment amount (₹${newAmount}) cannot exceed remaining available balance (₹${maxAllowed})`,
+      });
+    }
+
+    let paymentDateVal = existingEntry.paymentDate || existingEntry.date || new Date();
+    if (rawDate !== undefined) {
+      paymentDateVal = new Date(rawDate);
+      if (Number.isNaN(paymentDateVal.getTime())) {
+        return res.status(400).json({
+          success: false,
+          message: "Please provide a valid payment date",
+        });
+      }
+    }
+
+    const updatedMode = rawMode !== undefined ? rawMode || "Cash" : existingEntry.paymentMode || existingEntry.mode || "Cash";
+    const updatedNote =
+      rawRemark !== undefined ? String(rawRemark).trim() : existingEntry.note ?? existingEntry.remark ?? "";
+    const updatedTxn =
+      rawTxnId !== undefined ? String(rawTxnId).trim() : existingEntry.transactionId || "";
+
+    service.paymentHistory[entryIndex].amount = newAmount;
+    service.paymentHistory[entryIndex].receivedAmount = newAmount;
+    service.paymentHistory[entryIndex].paymentDate = paymentDateVal;
+    service.paymentHistory[entryIndex].date = paymentDateVal;
+    service.paymentHistory[entryIndex].paymentMode = updatedMode;
+    service.paymentHistory[entryIndex].mode = updatedMode;
+    service.paymentHistory[entryIndex].transactionId = updatedTxn;
+    service.paymentHistory[entryIndex].note = updatedNote;
+    service.paymentHistory[entryIndex].remark = updatedNote;
+
+    recalculateServicePayments(service, { forceLedgerSum: true });
+    await service.save();
+
+    const populated = await Service.findById(id)
+      .populate("customer")
+      .populate("employee", "fullName role phone")
+      .populate("serviceOccurrences.employee", "fullName role phone");
+
+    return res.status(200).json({
+      success: true,
+      message: "Payment updated successfully",
+      service: ensureUpcomingDates(populated),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+// Delete an individual payment entry from a service
+export const deleteServicePayment = async (req, res) => {
+  try {
+    const { id, paymentId } = req.params;
+
+    const service = await Service.findById(id);
+    if (!service) {
+      return res.status(404).json({ success: false, message: "Service not found" });
+    }
+
+    const beforeCount = (service.paymentHistory || []).length;
+    service.paymentHistory = (service.paymentHistory || []).filter(
+      (p) => String(p._id) !== String(paymentId)
+    );
+
+    if (service.paymentHistory.length === beforeCount) {
+      return res.status(404).json({ success: false, message: "Payment record not found" });
+    }
+
+    recalculateServicePayments(service, { forceLedgerSum: true });
+    await service.save();
+
+    const populated = await Service.findById(id)
+      .populate("customer")
+      .populate("employee", "fullName role phone")
+      .populate("serviceOccurrences.employee", "fullName role phone");
+
+    return res.status(200).json({
+      success: true,
+      message: "Payment deleted successfully",
       service: ensureUpcomingDates(populated),
     });
   } catch (error) {

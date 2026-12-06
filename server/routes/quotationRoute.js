@@ -5,6 +5,7 @@ import {
   getQuotation,
   updateQuotation,
   deleteQuotation,
+  bulkDeleteQuotations,
   getCustomerQuotations,
   generateQuotationDocx,
   generateQuotationPdf,
@@ -24,6 +25,7 @@ router.get("/:id/docx", generateQuotationDocx);
 router.get("/:id/pdf", generateQuotationPdf);
 
 // Admin Only
+router.post("/bulk-delete", requireAdmin, bulkDeleteQuotations);
 router.put("/:id", requireAdmin, updateQuotation);
 router.delete("/:id", requireAdmin, deleteQuotation);
 

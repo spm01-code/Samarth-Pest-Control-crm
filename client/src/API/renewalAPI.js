@@ -20,3 +20,5 @@ export const fetchRenewalByIdAPI = (id, token) => request(`/${id}`, token);
 export const updateRenewalAPI = (id, renewalData, token) =>
   request(`/${id}`, token, { method: "PUT", body: JSON.stringify(renewalData) });
 export const deleteRenewalAPI = (id, token) => request(`/${id}`, token, { method: "DELETE" });
+export const bulkDeleteRenewalsAPI = (ids, token) =>
+  request("/bulk-delete", token, { method: "POST", body: JSON.stringify({ ids }) });

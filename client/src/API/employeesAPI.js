@@ -149,3 +149,27 @@ export const deleteEmployeeAPI = async (
 
   return result;
 };
+
+// BULK DELETE EMPLOYEES
+export const bulkDeleteEmployeesAPI = async (ids, token) => {
+  if (!token) {
+    throw new Error("Please login to delete employees");
+  }
+
+  const res = await fetch(`${BASE_URL}/employees/bulk-delete`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ ids }),
+  });
+
+  const result = await res.json();
+
+  if (!res.ok) {
+    throw new Error(result.message || "Failed to delete employees");
+  }
+
+  return result;
+};

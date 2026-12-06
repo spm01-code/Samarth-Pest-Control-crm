@@ -116,7 +116,11 @@ export default function ServiceSelectDropdown({
             >
               <span>{service.serviceName}</span>
               <span className="text-slate-400">•</span>
-              <span className="font-semibold">₹{service.amount?.toLocaleString()}</span>
+              <span className="font-semibold">
+                {service.amount !== null && service.amount !== undefined
+                  ? `₹${Number(service.amount).toLocaleString()}`
+                  : "Not Decided"}
+              </span>
               <span className="text-slate-400">•</span>
               <span className={`px-1.5 py-0.5 rounded-full text-[10px] uppercase font-bold ${getStatusBadgeClass(service.status)}`}>
                 {service.status || "active"}
@@ -232,7 +236,11 @@ export default function ServiceSelectDropdown({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0 ml-2">
-                        <span className="font-semibold text-slate-900">₹{service.amount?.toLocaleString()}</span>
+                        <span className="font-semibold text-slate-900">
+                          {service.amount !== null && service.amount !== undefined
+                            ? `₹${Number(service.amount).toLocaleString()}`
+                            : "Not Decided"}
+                        </span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold capitalize ${getStatusBadgeClass(service.status)}`}>
                           {service.status || "active"}
                         </span>

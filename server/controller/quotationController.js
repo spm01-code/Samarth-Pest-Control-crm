@@ -7,6 +7,7 @@ import { generateQuotationDocx as generateQuotationDocxFile } from "../utils/doc
 import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { sanitizeItemsPaymentBasis } from "../utils/paymentBasisHelper.js";
+import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
 
 // ============================================================
 // HELPER
@@ -425,6 +426,20 @@ export const deleteQuotation = async (req, res) => {
       message: error.message,
     });
   }
+};
+
+// Bulk Delete Quotations
+export const bulkDeleteQuotations = async (req, res) => {
+  return executeBulkDelete({
+    req,
+    res,
+    Model: Quotation,
+    moduleName: "Quotations",
+    entityLabel: "Quotation",
+    performDelete: async (doc, session) => {
+      await Quotation.deleteOne({ _id: doc._id }, session ? { session } : {});
+    },
+  });
 };
 
 // ============================================================

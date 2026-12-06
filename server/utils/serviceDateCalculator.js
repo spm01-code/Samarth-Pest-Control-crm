@@ -176,14 +176,129 @@ const buildMonthlyCycleFutureDates = (serviceDate, totalServices, intervalMonths
   return futureDates;
 };
 
-const pickNextServiceDate = (upcomingServiceDates, referenceDate) => {
+export const pickNextServiceDate = (upcomingServiceDates, referenceDate) => {
   if (!Array.isArray(upcomingServiceDates) || upcomingServiceDates.length === 0) {
     return null;
   }
+  const ref = parseToUtcDate(referenceDate) || parseToUtcDate(new Date());
   const upcoming = upcomingServiceDates.find(
-    (d) => d.getTime() >= referenceDate.getTime()
+    (d) => d && d.getTime() >= ref.getTime()
   );
   return upcoming || upcomingServiceDates[0];
+};
+
+const formatUtcDmy = (d) => {
+  if (!d) return "";
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  const month = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const year = d.getUTCFullYear();
+  return `${day}/${month}/${year}`;
+};
+
+/**
+ * Recalculates upcomingServiceDates starting from `editIndex` with `newDateInput`,
+ * preserving `serviceDate` and all earlier dates (`0 .. editIndex - 1`), and
+ * regenerating subsequent dates (`editIndex + 1 .. N - 1`) using the configured frequency interval.
+ */
+export const recalculateUpcomingDatesFromIndex = (
+  serviceDateInput,
+  currentUpcomingDates,
+  editIndex,
+  newDateInput,
+  frequencyInput,
+  referenceDateInput = new Date()
+) => {
+  if (!Array.isArray(currentUpcomingDates) || currentUpcomingDates.length === 0) {
+    return { valid: false, error: "No upcoming service dates exist to edit." };
+  }
+
+  const idx = Number(editIndex);
+  if (!Number.isInteger(idx) || idx < 0 || idx >= currentUpcomingDates.length) {
+    return { valid: false, error: "Invalid upcoming service index." };
+  }
+
+  const newDate = parseToUtcDate(newDateInput);
+  if (!newDate) {
+    return { valid: false, error: "Please provide a valid service date." };
+  }
+
+  const serviceStart = parseToUtcDate(serviceDateInput);
+  const parsedExisting = currentUpcomingDates.map((d) => parseToUtcDate(d));
+  if (parsedExisting.some((d) => !d)) {
+    return { valid: false, error: "Existing schedule contains an invalid date." };
+  }
+
+  const prevDate = idx === 0 ? serviceStart : parsedExisting[idx - 1];
+  if (prevDate && newDate.getTime() <= prevDate.getTime()) {
+    return {
+      valid: false,
+      error: `Service ${idx + 2} date must be after Service ${idx + 1} date (${formatUtcDmy(prevDate)}).`,
+    };
+  }
+
+  const freq = normalizeFrequency(frequencyInput);
+  const updated = [...parsedExisting];
+  updated[idx] = newDate;
+
+  let cur = newDate;
+  for (let i = idx + 1; i < updated.length; i++) {
+    const offset = i - idx;
+    switch (freq) {
+      case "weekly":
+        updated[i] = addDays(newDate, offset * 7);
+        break;
+      case "Fourth nightly":
+      case "fourth night":
+        updated[i] = addDays(newDate, offset * 14);
+        break;
+      case "monthly":
+        updated[i] = addMonthsClamped(newDate, offset * 1);
+        break;
+      case "Quarterly":
+        updated[i] = addMonthsClamped(newDate, offset * 3);
+        break;
+      case "Half-Yearly":
+        updated[i] = addMonthsClamped(newDate, offset * 6);
+        break;
+      case "Yearly 3 services":
+      case "3 Services Yearly":
+        updated[i] = addMonthsClamped(newDate, offset * 4);
+        break;
+      case "twice a week": {
+        const stepDays = (i - 1) % 2 === 0 ? 4 : 3;
+        cur = addDays(cur, stepDays);
+        updated[i] = cur;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // Deduplicate / verify strictly unique calendar dates across full cycle
+  const seen = new Set();
+  if (serviceStart) {
+    seen.add(serviceStart.getTime());
+  }
+  for (const d of updated) {
+    const ms = d.getTime();
+    if (seen.has(ms)) {
+      return {
+        valid: false,
+        error: "Duplicate service dates are not allowed in the schedule.",
+      };
+    }
+    seen.add(ms);
+  }
+
+  const referenceDate = parseToUtcDate(referenceDateInput) || parseToUtcDate(new Date());
+  const nextServiceDate = pickNextServiceDate(updated, referenceDate);
+
+  return {
+    valid: true,
+    upcomingServiceDates: updated,
+    nextServiceDate,
+  };
 };
 
 /**

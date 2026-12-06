@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import {
   deleteInvoice,
   fetchInvoices,
+  bulkDeleteInvoices,
 } from "../slices/invoiceSlice";
 import { FaPlus } from "react-icons/fa";
 import { HiOutlineEye, HiOutlineUser, HiOutlineTrash } from "react-icons/hi2";
@@ -14,6 +15,12 @@ import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
+import useBulkSelection from "../hooks/useBulkSelection";
+import {
+  BulkSelectControls,
+  BulkDeleteConfirmModal,
+} from "../Components/BulkActionBar";
+import { notifyBulkDeleteResult } from "../utils/bulkDeleteToast";
 
 function InvoicePage() {
   const dispatch = useDispatch();
@@ -24,6 +31,8 @@ function InvoicePage() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [invoiceTypeFilter, setInvoiceTypeFilter] = useState("All");
   const [search, setSearch] = useState("");
+  const [showBulkConfirm, setShowBulkConfirm] = useState(false);
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
   const { invoices, loading, error } = useSelector(
     (state) => state.invoice
@@ -55,6 +64,34 @@ function InvoicePage() {
 
     return matchesStatus && matchesType && matchesSearch;
   });
+
+  const {
+    selectionMode,
+    selectedIds,
+    selectedSet,
+    selectedCount,
+    allVisibleSelected,
+    enterSelectionMode,
+    exitSelectionMode,
+    toggleOne,
+    toggleAllVisible,
+  } = useBulkSelection(filteredInvoices);
+
+  const handleConfirmBulkDelete = async () => {
+    if (isBulkDeleting || selectedCount === 0) return;
+    try {
+      setIsBulkDeleting(true);
+      const res = await dispatch(bulkDeleteInvoices(selectedIds)).unwrap();
+      notifyBulkDeleteResult(res, "invoices");
+      setShowBulkConfirm(false);
+      exitSelectionMode();
+      dispatch(fetchInvoices());
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to delete selected invoices."));
+    } finally {
+      setIsBulkDeleting(false);
+    }
+  };
 
   const handleDelete = async (id) => {
     const confirmDelete = window.confirm(
@@ -136,25 +173,39 @@ function InvoicePage() {
       </div>
 
       {/* Invoice Type Filter Row */}
-      <div className="bg-white rounded-xl shadow-sm p-4 mb-4 flex flex-wrap items-center gap-3">
-        <span className="text-sm font-semibold text-slate-700 mr-2">Invoice Type:</span>
-        {[
-          { label: "All", value: "All" },
-          { label: "GST", value: "GST" },
-          { label: "Non GST", value: "NON_GST" },
-        ].map(({ label, value }) => (
-          <button
-            key={value}
-            onClick={() => setInvoiceTypeFilter(value)}
-            className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-              invoiceTypeFilter === value
-                ? "bg-blue-600 text-white"
-                : "bg-slate-100 hover:bg-slate-200 text-slate-700"
-            }`}
-          >
-            {label} ({getTypeCount(value)})
-          </button>
-        ))}
+      <div className="bg-white rounded-xl shadow-sm p-4 mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-sm font-semibold text-slate-700 mr-2">Invoice Type:</span>
+          {[
+            { label: "All", value: "All" },
+            { label: "GST", value: "GST" },
+            { label: "Non GST", value: "NON_GST" },
+          ].map(({ label, value }) => (
+            <button
+              key={value}
+              onClick={() => setInvoiceTypeFilter(value)}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+                invoiceTypeFilter === value
+                  ? "bg-blue-600 text-white"
+                  : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+              }`}
+            >
+              {label} ({getTypeCount(value)})
+            </button>
+          ))}
+        </div>
+        {isAdmin && (
+          <BulkSelectControls
+            selectionMode={selectionMode}
+            selectedCount={selectedCount}
+            totalVisibleCount={filteredInvoices.length}
+            allVisibleSelected={allVisibleSelected}
+            onEnterSelectionMode={enterSelectionMode}
+            onExitSelectionMode={exitSelectionMode}
+            onToggleAllVisible={toggleAllVisible}
+            onDeleteSelected={() => setShowBulkConfirm(true)}
+          />
+        )}
       </div>
 
       <div className="bg-white rounded-xl shadow-sm p-4 mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
@@ -191,6 +242,23 @@ function InvoicePage() {
 
       <DataTable
         headers={[
+          ...(selectionMode
+            ? [
+                {
+                  key: "select",
+                  width: "44px",
+                  label: (
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
+                      aria-label="Select all invoices on page"
+                      className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                    />
+                  ),
+                },
+              ]
+            : []),
           { key: "invNo", label: "Invoice No", width: "14%" },
           { key: "customer", label: "Customer", width: "20%" },
           { key: "date", label: "Invoice Date", width: "11%" },
@@ -207,11 +275,27 @@ function InvoicePage() {
         minWidth="min-w-[1100px]"
         hasActions={true}
       >
-        {filteredInvoices.map((invoice) => (
+        {filteredInvoices.map((invoice) => {
+          const isSelected = selectedSet.has(String(invoice._id));
+          return (
           <tr
             key={invoice._id}
-            className="border-t border-slate-100 hover:bg-slate-50 transition group"
+            onClick={selectionMode ? () => toggleOne(invoice._id) : undefined}
+            className={`border-t border-slate-100 hover:bg-slate-50 transition group ${
+              selectionMode ? "cursor-pointer" : ""
+            } ${isSelected ? "bg-blue-50/60" : ""}`}
           >
+            {selectionMode && (
+              <td className="p-3.5" onClick={(e) => e.stopPropagation()}>
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onChange={() => toggleOne(invoice._id)}
+                  aria-label={`Select ${invoice.invoiceNumber}`}
+                  className="w-4 h-4 rounded border-slate-300 text-blue-600 cursor-pointer"
+                />
+              </td>
+            )}
             <td className="p-3.5 font-semibold text-slate-900">
               <TooltipCell value={invoice.invoiceNumber} maxWidth="max-w-[140px]" />
             </td>
@@ -288,12 +372,24 @@ function InvoicePage() {
               </div>
             </td>
           </tr>
-        ))}
+          );
+        })}
       </DataTable>
 
       <CreateInvoiceModal
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
+      />
+
+      <BulkDeleteConfirmModal
+        isOpen={showBulkConfirm}
+        onClose={() => setShowBulkConfirm(false)}
+        onConfirm={handleConfirmBulkDelete}
+        count={selectedCount}
+        entityLabel="invoice"
+        entityPlural="invoices"
+        description="Selected invoices will be soft-deleted to preserve invoice numbering and accounting audit history."
+        isDeleting={isBulkDeleting}
       />
     </div>
   );

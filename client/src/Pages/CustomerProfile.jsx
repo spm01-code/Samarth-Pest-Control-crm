@@ -25,6 +25,7 @@ import { FaArrowLeft } from "react-icons/fa";
 import {
   isMultiDateFrequency,
   calculateServiceDates,
+  getEffectiveNextServiceDate,
 } from "../utils/serviceDateCalculator";
 import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
@@ -435,9 +436,7 @@ function CustomerProfile() {
                           <p className="text-gray-500">
                             Next Service:{" "}
                             {formatDate(
-                              service.serviceDate && service.frequency
-                                ? calculateServiceDates(service.serviceDate, service.frequency).nextServiceDate
-                                : service.nextServiceDate,
+                              getEffectiveNextServiceDate(service),
                               "No Upcoming Service"
                             )}
                           </p>
@@ -448,7 +447,11 @@ function CustomerProfile() {
                       </div>
 
                       <div className="text-right">
-                        <p className="font-semibold">Rs. {service.amount}</p>
+                        <p className="font-semibold">
+                          {service.amount !== null && service.amount !== undefined
+                            ? `Rs. ${Number(service.amount).toLocaleString()}`
+                            : "Amount Not Decided"}
+                        </p>
                         <p className="text-xs text-slate-500">
                           {formatPaymentBasis(service.paymentBasis)}
                         </p>

@@ -7,6 +7,7 @@ import {
   fetchCustomerQuotationsAPI,
   updateQuotationAPI,
   deleteQuotationAPI,
+  bulkDeleteQuotationsAPI,
 } from "../API/quotationAPI";
 
 const initialState = {
@@ -96,6 +97,19 @@ export const deleteQuotation = createAsyncThunk(
       await deleteQuotationAPI(id, token);
 
       return id;
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  },
+);
+
+// Bulk Delete Quotations
+export const bulkDeleteQuotations = createAsyncThunk(
+  "quotation/bulkDeleteQuotations",
+  async (ids, thunkAPI) => {
+    try {
+      const token = thunkAPI.getState().auth.token;
+      return await bulkDeleteQuotationsAPI(ids, token);
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -206,6 +220,17 @@ const quotationSlice = createSlice({
       .addCase(deleteQuotation.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
+      })
+
+      // Bulk Delete
+      .addCase(bulkDeleteQuotations.fulfilled, (state, action) => {
+        const deletedIds = action.payload?.deletedIds || [];
+        if (deletedIds.length > 0) {
+          const deletedSet = new Set(deletedIds.map(String));
+          state.quotations = state.quotations.filter(
+            (quotation) => !deletedSet.has(String(quotation._id)),
+          );
+        }
       });
   },
 });

@@ -6,7 +6,11 @@ import {
   createServiceAPI,
   updateServiceAPI,
   deleteServiceAPI,
+  bulkDeleteServicesAPI,
   recordServicePaymentAPI,
+  updateServicePaymentAPI,
+  deleteServicePaymentAPI,
+  updateServiceUpcomingDateAPI,
 } from "../API/serviceAPI";
 import withFreshToken from "../utils/withFreshToken";
 
@@ -84,6 +88,62 @@ export const recordServicePayment = createAsyncThunk(
     try {
       return await withFreshToken(thunkAPI, (token) =>
         recordServicePaymentAPI(id, paymentData, token)
+      );
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  },
+);
+
+// Update Service Payment
+export const updateServicePayment = createAsyncThunk(
+  "services/updateServicePayment",
+  async ({ id, paymentId, paymentData }, thunkAPI) => {
+    try {
+      return await withFreshToken(thunkAPI, (token) =>
+        updateServicePaymentAPI(id, paymentId, paymentData, token)
+      );
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  },
+);
+
+// Delete Service Payment
+export const deleteServicePayment = createAsyncThunk(
+  "services/deleteServicePayment",
+  async ({ id, paymentId }, thunkAPI) => {
+    try {
+      return await withFreshToken(thunkAPI, (token) =>
+        deleteServicePaymentAPI(id, paymentId, token)
+      );
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  },
+);
+
+// Update Individual Upcoming Service Date
+export const updateServiceUpcomingDate = createAsyncThunk(
+  "services/updateServiceUpcomingDate",
+  async ({ id, index, newDate }, thunkAPI) => {
+    try {
+      return await withFreshToken(thunkAPI, (token) =>
+        updateServiceUpcomingDateAPI(id, { index, newDate }, token)
+      );
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  },
+);
+
+// Bulk Delete Services
+export const bulkDeleteServices = createAsyncThunk(
+  "services/bulkDeleteServices",
+  async (ids, thunkAPI) => {
+    try {
+      return await withFreshToken(thunkAPI, (token) =>
+        bulkDeleteServicesAPI(ids, token)
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
@@ -178,6 +238,59 @@ const serviceSlice = createSlice({
             state.services[index] = updatedService;
           }
           state.service = updatedService;
+        }
+      })
+
+      // Update Payment
+      .addCase(updateServicePayment.fulfilled, (state, action) => {
+        const updatedService = action.payload.service;
+        if (updatedService) {
+          const index = state.services.findIndex(
+            (service) => service._id === updatedService._id,
+          );
+          if (index !== -1) {
+            state.services[index] = updatedService;
+          }
+          state.service = updatedService;
+        }
+      })
+
+      // Delete Payment
+      .addCase(deleteServicePayment.fulfilled, (state, action) => {
+        const updatedService = action.payload.service;
+        if (updatedService) {
+          const index = state.services.findIndex(
+            (service) => service._id === updatedService._id,
+          );
+          if (index !== -1) {
+            state.services[index] = updatedService;
+          }
+          state.service = updatedService;
+        }
+      })
+
+      // Update Upcoming Service Date
+      .addCase(updateServiceUpcomingDate.fulfilled, (state, action) => {
+        const updatedService = action.payload.service;
+        if (updatedService) {
+          const index = state.services.findIndex(
+            (service) => service._id === updatedService._id,
+          );
+          if (index !== -1) {
+            state.services[index] = updatedService;
+          }
+          state.service = updatedService;
+        }
+      })
+
+      // Bulk Delete Services
+      .addCase(bulkDeleteServices.fulfilled, (state, action) => {
+        const deletedIds = action.payload?.deletedIds || [];
+        if (deletedIds.length > 0) {
+          const deletedSet = new Set(deletedIds.map(String));
+          state.services = state.services.filter(
+            (service) => !deletedSet.has(String(service._id)),
+          );
         }
       });
   },
