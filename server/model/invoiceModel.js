@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { INVOICE_PARTIAL_INDEX_NAME } from "../utils/invoiceNumberHelper.js";
 
 const invoiceSchema = new mongoose.Schema(
   {
@@ -9,7 +10,6 @@ const invoiceSchema = new mongoose.Schema(
     invoiceNumber: {
       type: String,
       required: true,
-      unique: true,
       trim: true,
     },
 
@@ -353,6 +353,17 @@ const invoiceSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+  },
+);
+
+// Enforce uniqueness only across active (non-soft-deleted) invoices so historical
+// soft-deleted records remain preserved without blocking re-imports.
+invoiceSchema.index(
+  { invoiceNumber: 1 },
+  {
+    name: INVOICE_PARTIAL_INDEX_NAME,
+    unique: true,
+    partialFilterExpression: { isDeleted: false },
   },
 );
 

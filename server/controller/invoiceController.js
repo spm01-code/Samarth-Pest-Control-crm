@@ -7,6 +7,10 @@ import { generateInvoiceDocx, normalizeDate, normalizeBillingPeriod } from "../u
 import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
+import {
+  ACTIVE_INVOICE_FILTER,
+  findActiveInvoiceByNormalizedNumber,
+} from "../utils/invoiceNumberHelper.js";
 
 export const numberToWords = (amount) => {
   const ones = [
@@ -469,10 +473,11 @@ export const updateInvoice = async (req, res) => {
       }
       updateData.invoiceNumber = trimmedNumber;
 
-      const duplicateInvoice = await Invoice.findOne({
-        invoiceNumber: trimmedNumber,
-        _id: { $ne: req.params.id },
-      });
+      const duplicateInvoice = await findActiveInvoiceByNormalizedNumber(
+        Invoice,
+        trimmedNumber,
+        req.params.id
+      );
       if (duplicateInvoice) {
         return res.status(400).json({
           success: false,
@@ -508,7 +513,10 @@ export const updateInvoice = async (req, res) => {
     ].some((field) => Object.hasOwn(updateData, field));
 
     if (isNonGstInvoice || hasUpdatedTaxRates) {
-      const existingInvoice = await Invoice.findById(req.params.id);
+      const existingInvoice = await Invoice.findOne({
+        _id: req.params.id,
+        ...ACTIVE_INVOICE_FILTER,
+      });
       if (!existingInvoice) {
         return res
           .status(404)
@@ -574,10 +582,14 @@ export const updateInvoice = async (req, res) => {
       delete updateData.igstPercentage;
     }
 
-    const invoice = await Invoice.findByIdAndUpdate(req.params.id, updateData, {
-      returnDocument: "after",
-      runValidators: true,
-    })
+    const invoice = await Invoice.findOneAndUpdate(
+      { _id: req.params.id, ...ACTIVE_INVOICE_FILTER },
+      updateData,
+      {
+        returnDocument: "after",
+        runValidators: true,
+      }
+    )
       .populate("customer")
       .populate("services");
 
@@ -620,7 +632,10 @@ export const updatePaymentStatus = async (req, res) => {
     const { paymentStatus, paymentMethod, amountPaid, transactionReference } =
       req.body;
 
-    const invoice = await Invoice.findById(req.params.id);
+    const invoice = await Invoice.findOne({
+      _id: req.params.id,
+      ...ACTIVE_INVOICE_FILTER,
+    });
 
     if (!invoice) {
       return res.status(404).json({
@@ -663,7 +678,10 @@ export const updatePaymentStatus = async (req, res) => {
 
 export const deleteInvoice = async (req, res) => {
   try {
-    const invoice = await Invoice.findById(req.params.id);
+    const invoice = await Invoice.findOne({
+      _id: req.params.id,
+      ...ACTIVE_INVOICE_FILTER,
+    });
 
     if (!invoice) {
       return res.status(404).json({
