@@ -82,6 +82,17 @@ const adminSchema = new mongoose.Schema(
       default: null,
     },
 
+    sessions: [
+      {
+        sessionId: { type: String, required: true },
+        refreshTokenHash: { type: String, required: true },
+        expiresAt: { type: Date, required: true },
+        createdAt: { type: Date, default: Date.now },
+        lastUsedAt: { type: Date, default: Date.now },
+        userAgent: { type: String, default: "" },
+      },
+    ],
+
     tokenVersion: {
       type: Number,
       default: 0,

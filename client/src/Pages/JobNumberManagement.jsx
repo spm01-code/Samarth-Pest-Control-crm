@@ -15,6 +15,7 @@ import {
   HiOutlineInformationCircle,
 } from "react-icons/hi2";
 import { getJobNumberStats, getAllJobNumbers } from "../API/jobNumberAPI";
+import { executeWithFreshToken } from "../utils/withFreshToken";
 
 const ALPHABETS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 
@@ -47,7 +48,9 @@ export default function JobNumberManagement() {
   // Load KPI Stats
   const loadStats = async () => {
     try {
-      const res = await getJobNumberStats(token);
+      const res = await executeWithFreshToken((freshToken) =>
+        getJobNumberStats(freshToken)
+      );
       setStats({
         totalCount: res.totalCount ?? res.metrics?.total ?? 0,
         assignedCount: res.assignedCount ?? res.metrics?.assigned ?? 0,
@@ -72,7 +75,9 @@ export default function JobNumberManagement() {
       if (statusFilter !== "ALL") params.status = statusFilter;
       if (searchQuery.trim()) params.search = searchQuery.trim();
 
-      const res = await getAllJobNumbers(params, token);
+      const res = await executeWithFreshToken((freshToken) =>
+        getAllJobNumbers(params, freshToken)
+      );
       setJobNumbers(res.jobNumbers || res.data || []);
       setTotalRecords(res.pagination?.total || 0);
     } catch (err) {

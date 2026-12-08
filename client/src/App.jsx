@@ -2,6 +2,12 @@ import { useState, useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { BASE_URL } from "./API/apiConfig";
+import {
+  ensureFreshAccessToken,
+  getTokenExpiryMs,
+  isTokenExpiredOrExpiringSoon,
+  subscribeCrossTabAuthSync,
+} from "./utils/withFreshToken";
 
 import DashboardLayout from "./Pages/DashboardLayout";
 import ProtectedRoute from "./Components/ProtectedRoute";
@@ -76,6 +82,30 @@ function App() {
       clearTimeout(timer);
     };
   }, []);
+
+  // Keep cross-tab auth synchronized and proactively refresh expiring access tokens
+  useEffect(() => {
+    return subscribeCrossTabAuthSync();
+  }, []);
+
+  useEffect(() => {
+    if (!isServerAwake || !token) return;
+
+    if (isTokenExpiredOrExpiringSoon(token, 60)) {
+      ensureFreshAccessToken().catch(() => {});
+      return;
+    }
+
+    const expMs = getTokenExpiryMs(token);
+    if (!expMs) return;
+
+    const refreshDelayMs = Math.max(5000, expMs - Date.now() - 60 * 1000);
+    const timer = setTimeout(() => {
+      ensureFreshAccessToken().catch(() => {});
+    }, refreshDelayMs);
+
+    return () => clearTimeout(timer);
+  }, [isServerAwake, token]);
 
   if (!isServerAwake) {
     if (showLoader) {

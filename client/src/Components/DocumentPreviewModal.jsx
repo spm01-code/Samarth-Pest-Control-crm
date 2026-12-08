@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useScrollLock } from "../hooks/useScrollLock";
+import { ensureFreshAccessToken } from "../utils/withFreshToken";
 
 /**
  * DocumentPreviewModal
@@ -59,14 +60,26 @@ function DocumentPreviewModal({
       setError(null);
       setPdfBlobUrl(null);
 
-      fetch(iframeSrc)
-        .then(async (response) => {
-          if (!response.ok) {
-            const errBody = await response.json().catch(() => null);
-            throw new Error(errBody?.message || `HTTP error ${response.status}`);
+      const loadPreviewBlob = async () => {
+        let response = await fetch(iframeSrc);
+        if (response.status === 401 && iframeSrc.includes("token=")) {
+          const freshToken = await ensureFreshAccessToken().catch(() => null);
+          if (freshToken) {
+            const refreshedUrl = iframeSrc.replace(
+              /([?&]token=)[^&]*/i,
+              `$1${encodeURIComponent(freshToken)}`,
+            );
+            response = await fetch(refreshedUrl);
           }
-          return response.blob();
-        })
+        }
+        if (!response.ok) {
+          const errBody = await response.json().catch(() => null);
+          throw new Error(errBody?.message || `HTTP error ${response.status}`);
+        }
+        return response.blob();
+      };
+
+      loadPreviewBlob()
         .then((blob) => {
           if (!isMounted) return;
           const objectUrl = URL.createObjectURL(blob);

@@ -44,35 +44,16 @@ import { toast } from "../utils/toast";
 import { formatDateOnly, formatTimestamp } from "../utils/dateUtils";
 import { getErrorMessage } from "../utils/errorHandler";
 import ChangePasswordModal from "../Components/ChangePasswordModal";
-import { refreshSession, logout } from "../slices/authSlice";
+import { executeWithFreshToken } from "../utils/withFreshToken";
 
 function Settings() {
   const dispatch = useDispatch();
   const { user, token } = useSelector((state) => state.auth);
 
-  // Helper to handle 401 token expiration gracefully
+  // Helper to handle 401 token expiration gracefully using shared single-flight refresh
   const executeWithRefresh = async (apiCall) => {
     if (!token) return null;
-    try {
-      return await apiCall(token);
-    } catch (err) {
-      if (
-        err.message === "Invalid or expired token" ||
-        err.message?.toLowerCase().includes("unauthorized") ||
-        err.message?.toLowerCase().includes("expired")
-      ) {
-        try {
-          const refreshed = await dispatch(refreshSession()).unwrap();
-          if (refreshed?.accessToken) {
-            return await apiCall(refreshed.accessToken);
-          }
-        } catch (refreshErr) {
-          dispatch(logout());
-          throw new Error("Your session has expired. Please log in again.");
-        }
-      }
-      throw err;
-    }
+    return executeWithFreshToken(apiCall);
   };
 
   // Tabs state: 'account' | 'prefixes' | 'templates'

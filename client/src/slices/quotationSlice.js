@@ -9,6 +9,7 @@ import {
   deleteQuotationAPI,
   bulkDeleteQuotationsAPI,
 } from "../API/quotationAPI";
+import withFreshToken from "../utils/withFreshToken";
 
 const initialState = {
   quotations: [],
@@ -22,9 +23,9 @@ export const createQuotation = createAsyncThunk(
   "quotation/createQuotation",
   async (quotationData, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await createQuotationAPI(quotationData, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        createQuotationAPI(quotationData, token),
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -36,9 +37,9 @@ export const fetchQuotations = createAsyncThunk(
   "quotation/fetchQuotations",
   async (_, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchQuotationsAPI(token);
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchQuotationsAPI(token),
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -50,9 +51,9 @@ export const fetchQuotationById = createAsyncThunk(
   "quotation/fetchQuotationById",
   async (id, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchQuotationByIdAPI(id, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchQuotationByIdAPI(id, token),
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -64,9 +65,9 @@ export const fetchCustomerQuotations = createAsyncThunk(
   "quotation/fetchCustomerQuotations",
   async (customerId, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchCustomerQuotationsAPI(customerId, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchCustomerQuotationsAPI(customerId, token),
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -78,9 +79,9 @@ export const updateQuotation = createAsyncThunk(
   "quotation/updateQuotation",
   async ({ id, quotationData }, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await updateQuotationAPI(id, quotationData, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        updateQuotationAPI(id, quotationData, token),
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -92,9 +93,7 @@ export const deleteQuotation = createAsyncThunk(
   "quotation/deleteQuotation",
   async (id, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      await deleteQuotationAPI(id, token);
+      await withFreshToken(thunkAPI, (token) => deleteQuotationAPI(id, token));
 
       return id;
     } catch (error) {
@@ -108,8 +107,9 @@ export const bulkDeleteQuotations = createAsyncThunk(
   "quotation/bulkDeleteQuotations",
   async (ids, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-      return await bulkDeleteQuotationsAPI(ids, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        bulkDeleteQuotationsAPI(ids, token),
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
