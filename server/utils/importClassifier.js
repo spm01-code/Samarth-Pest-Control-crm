@@ -146,6 +146,7 @@ export function classifyWorksheet(workbookOrName, sheetName, rawRows, headerRowI
   });
 
   // Apply Sheet Name secondary signals
+  const normWb = normalizeString(workbookName || "");
   const normSheetName = normalizeString(sheetName);
   if (normSheetName.includes("qtn") || normSheetName.includes("quotation")) {
     scores.quotation += 3;
@@ -274,7 +275,6 @@ export function classifyWorksheet(workbookOrName, sheetName, rawRows, headerRowI
     status = "unknown";
   }
 
-  const normWb = normalizeString(workbookName || "");
   let sourceProfile = "UNKNOWN";
   if (bestEntity === "oneTimeJob") sourceProfile = "ONE_TIME_JOB";
   else if (bestEntity === "service") sourceProfile = "AMC_PC";

@@ -456,6 +456,8 @@ function Upload() {
     if (activeFilter === "WARNING") return r.status === "WARNING";
     if (activeFilter === "ERROR") return r.status === "ERROR";
     if (activeFilter === "DUPLICATE") return r.status === "DUPLICATE";
+    if (activeFilter === "CRM_DUPLICATE") return r.status === "DUPLICATE" && r.duplicateSource !== "EXCEL_INTERNAL";
+    if (activeFilter === "FILE_DUPLICATE") return r.status === "DUPLICATE" && r.duplicateSource === "EXCEL_INTERNAL";
     return true;
   });
 
@@ -972,6 +974,13 @@ function Upload() {
                   <HiOutlineShieldCheck className="size-4" /> Duplicates
                 </p>
                 <p className="text-3xl font-extrabold text-blue-300 mt-1">{validationSummary.duplicateCount}</p>
+                {(validationSummary.crmDuplicateCount !== undefined || validationSummary.fileDuplicateCount !== undefined) && (
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    CRM: <span className="text-blue-300 font-semibold">{validationSummary.crmDuplicateCount ?? 0}</span>
+                    {" · "}
+                    In-File: <span className="text-purple-300 font-semibold">{validationSummary.fileDuplicateCount ?? 0}</span>
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1075,17 +1084,25 @@ function Upload() {
             <div className="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
               <div className="flex items-center gap-2 overflow-x-auto w-full md:w-auto">
                 <HiOutlineFunnel className="text-slate-400 size-5 shrink-0" />
-                {["ALL", "VALID", "WARNING", "ERROR", "DUPLICATE"].map((tab) => (
+                {[
+                  { id: "ALL", label: "ALL" },
+                  { id: "VALID", label: "VALID" },
+                  { id: "WARNING", label: "WARNING" },
+                  { id: "ERROR", label: "ERROR" },
+                  { id: "DUPLICATE", label: "DUPLICATES (ALL)" },
+                  { id: "CRM_DUPLICATE", label: "CRM DUPLICATES" },
+                  { id: "FILE_DUPLICATE", label: "IN-FILE DUPLICATES" },
+                ].map((tab) => (
                   <button
-                    key={tab}
-                    onClick={() => setActiveFilter(tab)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
-                      activeFilter === tab
+                    key={tab.id}
+                    onClick={() => setActiveFilter(tab.id)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                      activeFilter === tab.id
                         ? "bg-cyan-500 text-slate-950"
                         : "bg-slate-900 text-slate-400 hover:text-white"
                     }`}
                   >
-                    {tab}
+                    {tab.label}
                   </button>
                 ))}
               </div>
@@ -1127,6 +1144,7 @@ function Upload() {
                       const isErr = row.status === "ERROR";
                       const isWarn = row.status === "WARNING";
                       const isDup = row.status === "DUPLICATE";
+                      const isFileDup = isDup && row.duplicateSource === "EXCEL_INTERNAL";
 
                       return (
                         <tr key={row.rowNumber} className="hover:bg-slate-900/40 transition">
@@ -1136,6 +1154,8 @@ function Upload() {
                               className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase ${
                                 isErr
                                   ? "bg-red-500/20 text-red-300 border border-red-500/30"
+                                  : isFileDup
+                                  ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
                                   : isDup
                                   ? "bg-blue-500/20 text-blue-300 border border-blue-500/30"
                                   : isWarn
@@ -1143,7 +1163,7 @@ function Upload() {
                                   : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
                               }`}
                             >
-                              {row.status}
+                              {isFileDup ? "IN-FILE DUPLICATE" : isDup ? "CRM DUPLICATE" : row.status}
                             </span>
                             {row.warnings.map((w, i) => (
                               <p key={i} className="text-[10px] text-amber-300 mt-1">
@@ -1237,7 +1257,7 @@ function Upload() {
                               }`}
                             >
                               <option value="IMPORT">IMPORT ROW</option>
-                              {isDup && <option value="UPDATE">UPDATE EXISTING RECORD</option>}
+                              {isDup && !isFileDup && <option value="UPDATE">UPDATE EXISTING RECORD</option>}
                               <option value="SKIP">SKIP ROW</option>
                             </select>
                           </td>

@@ -23,6 +23,10 @@ import {
   extractContractPayments,
 } from "../utils/excelFormulaReader.js";
 import { normalizeDate, normalizeBillingPeriod } from "../utils/docGenerator.js";
+import {
+  ACTIVE_INVOICE_FILTER,
+  normalizeInvoiceNumber,
+} from "../utils/invoiceNumberHelper.js";
 
 // Helper: Normalize Frequency string into standard CRM frequency + contract metadata
 export const normalizeFrequency = (freqStr) => {
@@ -806,8 +810,10 @@ export const selectSheet = async (req, res) => {
 
     // Find header row (use classifier index if valid, else search first non-empty array)
     let headerRowIndex = 0;
-    if (sheetClassification && sheetClassification.headerRowIndex >= 0 && sheetClassification.headerRowIndex < rawRows.length) {
-      headerRowIndex = sheetClassification.headerRowIndex;
+    const classifierHeaderIdx =
+      sheetClassification?.headerRowIndex ?? sheetClassification?.headerRow;
+    if (typeof classifierHeaderIdx === "number" && classifierHeaderIdx >= 0 && classifierHeaderIdx < rawRows.length) {
+      headerRowIndex = classifierHeaderIdx;
     } else {
       for (let i = 0; i < Math.min(rawRows.length, 10); i++) {
         const row = rawRows[i];
@@ -1366,7 +1372,7 @@ export const validateSession = async (req, res) => {
         const normH = header.toUpperCase();
         const isPaymentKW = PAYMENT_KEYWORDS.some((kw) => normH.includes(kw));
         const isDateMode = PAYMENT_DATE_MODE_KEYWORDS.some((kw) => normH.includes(kw));
-        if (isPaymentKW || (isDateMode && targetEntity === "Invoice")) {
+        if (isPaymentKW || (isDateMode && target === "Invoice")) {
           paymentHeaders.push(header);
         }
       }
@@ -1427,13 +1433,20 @@ export const validateSession = async (req, res) => {
     // Load Database Records for Exact Matching & Duplicate Protection
     const existingCustomers = await Customer.find().lean();
     const existingEmployees = await Employee.find().lean();
-    const existingInvoices = await Invoice.find({}, "invoiceNumber").lean();
+    // Only consider active (non-soft-deleted) invoices for CRM duplicate protection
+    const existingInvoices = await Invoice.find(ACTIVE_INVOICE_FILTER, "invoiceNumber").lean();
     const existingQuotations = await Quotation.find({}, "quotationNumber").lean();
     const existingRenewals = await Renewal.find({}, "renewalNumber").lean();
 
-    const existingInvoiceSet = new Set(existingInvoices.map((i) => i.invoiceNumber.trim().toUpperCase()));
-    const existingQuotationSet = new Set(existingQuotations.map((q) => q.quotationNumber.trim().toUpperCase()));
-    const existingRenewalSet = new Set(existingRenewals.map((r) => r.renewalNumber.trim().toUpperCase()));
+    const existingInvoiceSet = new Set(
+      existingInvoices.map((i) => normalizeInvoiceNumber(i.invoiceNumber)).filter(Boolean)
+    );
+    const existingQuotationSet = new Set(
+      existingQuotations.map((q) => String(q.quotationNumber || "").trim().toUpperCase()).filter(Boolean)
+    );
+    const existingRenewalSet = new Set(
+      existingRenewals.map((r) => String(r.renewalNumber || "").trim().toUpperCase()).filter(Boolean)
+    );
 
     // Matching Indexes
     const customerPhoneMap = new Map();
@@ -1463,6 +1476,11 @@ export const validateSession = async (req, res) => {
     let warningCount = 0;
     let errorCount = 0;
     let duplicateCount = 0;
+    let crmDuplicateCount = 0;
+    let fileDuplicateCount = 0;
+
+    // Intra-file duplicate tracking for Invoices (normalizedInvoiceNumber -> first rowNumber)
+    const seenFileInvoices = new Map();
 
     const validatedRows = [];
 
@@ -1509,7 +1527,7 @@ export const validateSession = async (req, res) => {
           const normH = header.toUpperCase();
           const isPaymentKW = PAYMENT_KEYWORDS.some((kw) => normH.includes(kw));
           const isDateMode = PAYMENT_DATE_MODE_KEYWORDS.some((kw) => normH.includes(kw));
-          if ((isPaymentKW || (isDateMode && targetEntity === "Invoice")) && val) {
+          if ((isPaymentKW || (isDateMode && target === "Invoice")) && val) {
             paymentData[header] = val;
             paymentColumns.push({ header, colIdx, val });
           }
@@ -1520,6 +1538,7 @@ export const validateSession = async (req, res) => {
       const errors = [];
       let rowStatus = "VALID";
       let isDuplicate = false;
+      let duplicateSource = null;
       let matchedCustomer = null;
       let matchedEmployee = null;
       let defaultAction = "IMPORT";
@@ -1549,7 +1568,7 @@ export const validateSession = async (req, res) => {
 
       matchedCustomer = findMatchingCustomer(custName, custPhone, custGst, custAddr, existingCustomers);
 
-      if (targetEntity !== "Customer" && targetEntity !== "Employee") {
+      if (target !== "Customer" && target !== "Employee") {
         if (!matchedCustomer && custName) {
           const primName = extractPrimaryName(custName);
           warnings.push(`Customer '${primName}' not found in CRM. Will auto-create customer.`);
@@ -1562,7 +1581,7 @@ export const validateSession = async (req, res) => {
       // Employee Matching Rules (Exact only - NO fuzzy/initials)
       // Priority: exact full name > exact phone (digits only)
       // ----------------------------------------------------
-      const operName = rowObj.operatorName || (targetEntity === "Employee" ? rowObj.fullName : "");
+      const operName = rowObj.operatorName || (target === "Employee" ? rowObj.fullName : "");
       if (operName) {
         // 1. Try exact name match FIRST
         if (employeeNameMap.has(normalizeStr(operName))) {
@@ -1581,48 +1600,64 @@ export const validateSession = async (req, res) => {
       // ----------------------------------------------------
       // Entity Specific Schema Validation & Duplicate Checks
       // ----------------------------------------------------
-      if (targetEntity === "Customer") {
+      if (target === "Customer") {
         if (!rowObj.fullName) errors.push("Customer Full Name is required.");
         if (rowObj.phone && customerPhoneMap.has(normalizeStr(rowObj.phone))) {
           isDuplicate = true;
+          duplicateSource = "CRM_EXISTING";
           matchedCustomer = customerPhoneMap.get(normalizeStr(rowObj.phone));
           warnings.push(`Customer with phone '${rowObj.phone}' already exists.`);
           if (rowObj.fullName && normalizeStr(matchedCustomer.fullName) !== normalizeStr(rowObj.fullName)) {
             warnings.push(`Existing customer with phone '${rowObj.phone}' is named '${matchedCustomer.fullName}', which differs from imported name '${rowObj.fullName}'. Manual resolution required.`);
           }
         }
-      } else if (targetEntity === "Employee") {
+      } else if (target === "Employee") {
         if (!rowObj.fullName) errors.push("Employee Full Name is required.");
         if (!rowObj.phone) {
           errors.push("Phone number is required for Employee.");
         } else if (employeePhoneMap.has(normalizeStr(rowObj.phone))) {
           isDuplicate = true;
+          duplicateSource = "CRM_EXISTING";
           warnings.push(`Employee with phone '${rowObj.phone}' already exists.`);
         }
-      } else if (targetEntity === "Service") {
+      } else if (target === "Service") {
         if (!rowObj.serviceName) errors.push("Type of Service is required.");
         if (!rowObj.amount || isNaN(parseFloat(rowObj.amount))) errors.push("Valid numeric Service Amount is required.");
         if (!custName && !matchedCustomer) errors.push("Customer Name or Customer Link is required.");
-      } else if (targetEntity === "Invoice") {
+      } else if (target === "Invoice") {
         if (!rowObj.invoiceNumber) {
           errors.push("Invoice Number is required.");
-        } else if (existingInvoiceSet.has(rowObj.invoiceNumber.trim().toUpperCase())) {
-          isDuplicate = true;
-          warnings.push(`Invoice Number '${rowObj.invoiceNumber}' already exists in CRM.`);
+        } else {
+          const normInvNo = normalizeInvoiceNumber(rowObj.invoiceNumber);
+          if (existingInvoiceSet.has(normInvNo)) {
+            isDuplicate = true;
+            duplicateSource = "CRM_EXISTING";
+            warnings.push(`Invoice Number '${rowObj.invoiceNumber}' already exists in active CRM records.`);
+          } else if (seenFileInvoices.has(normInvNo)) {
+            isDuplicate = true;
+            duplicateSource = "EXCEL_INTERNAL";
+            warnings.push(
+              `Duplicate Invoice Number '${rowObj.invoiceNumber}' within uploaded Excel file (first seen at row #${seenFileInvoices.get(normInvNo)}).`
+            );
+          } else if (normInvNo) {
+            seenFileInvoices.set(normInvNo, rowNumber);
+          }
         }
         if (!rowObj.totalAmount && !rowObj.subtotal) errors.push("Invoice Amount or Taxable Amount is required.");
-      } else if (targetEntity === "Quotation") {
+      } else if (target === "Quotation") {
         if (!rowObj.quotationNumber) {
           errors.push("Quotation Number is required.");
         } else if (existingQuotationSet.has(String(rowObj.quotationNumber).trim().toUpperCase())) {
           isDuplicate = true;
+          duplicateSource = "CRM_EXISTING";
           warnings.push(`Quotation Number '${rowObj.quotationNumber}' already exists in CRM.`);
         }
-      } else if (targetEntity === "Renewal") {
+      } else if (target === "Renewal") {
         if (!rowObj.renewalNumber) {
           errors.push("Contract / Job Number is required.");
         } else if (existingRenewalSet.has(String(rowObj.renewalNumber).trim().toUpperCase())) {
           isDuplicate = true;
+          duplicateSource = "CRM_EXISTING";
           warnings.push(`Contract Number '${rowObj.renewalNumber}' already exists in CRM.`);
         }
       }
@@ -1636,6 +1671,11 @@ export const validateSession = async (req, res) => {
         rowStatus = "DUPLICATE";
         defaultAction = "SKIP"; // Default to skip duplicates safely
         duplicateCount++;
+        if (duplicateSource === "CRM_EXISTING") {
+          crmDuplicateCount++;
+        } else if (duplicateSource === "EXCEL_INTERNAL") {
+          fileDuplicateCount++;
+        }
       } else if (warnings.length > 0) {
         rowStatus = "WARNING";
         warningCount++;
@@ -1658,6 +1698,7 @@ export const validateSession = async (req, res) => {
           : null,
         status: rowStatus,
         isDuplicate,
+        duplicateSource,
         warnings,
         errors,
         action: defaultAction,
@@ -1669,7 +1710,7 @@ export const validateSession = async (req, res) => {
     });
 
     session.selectedSheet = sheetName;
-    session.targetEntity = targetEntity;
+    session.targetEntity = target;
     session.mappings = mappings;
     session.validationResults = {
       summary: {
@@ -1678,6 +1719,8 @@ export const validateSession = async (req, res) => {
         warningCount,
         errorCount,
         duplicateCount,
+        crmDuplicateCount,
+        fileDuplicateCount,
         unmappedHeadersCount: unmappedHeaders.length,
         paymentHeadersCount: paymentHeaders.length,
       },
@@ -1691,7 +1734,7 @@ export const validateSession = async (req, res) => {
 
     res.status(200).json({
       importSessionId,
-      targetEntity,
+      targetEntity: target,
       summary: session.validationResults.summary,
       unmappedHeaders,
       paymentHeaders,
@@ -1755,6 +1798,19 @@ export const commitSession = async (req, res) => {
     const seenQuotationNumbers = new Set();
     const seenRenewalNumbers = new Set();
     const seenCustomerPhones = new Set();
+
+    // Preload active (non-soft-deleted) invoices for normalized duplicate matching
+    // identical to validateSession(). Soft-deleted records are excluded and never updated.
+    const activeInvoiceMap = new Map();
+    if (targetEntity === "Invoice") {
+      const activeInvoices = await Invoice.find(ACTIVE_INVOICE_FILTER, "invoiceNumber").lean();
+      for (const inv of activeInvoices) {
+        const norm = normalizeInvoiceNumber(inv.invoiceNumber);
+        if (norm && !activeInvoiceMap.has(norm)) {
+          activeInvoiceMap.set(norm, inv._id.toString());
+        }
+      }
+    }
 
     const BATCH_SIZE = 50;
       // Process rows in safe batches
@@ -1942,7 +1998,8 @@ export const commitSession = async (req, res) => {
               createdCount++;
             } else if (targetEntity === "Invoice") {
               const invNo = String(rowData.invoiceNumber || "").trim();
-              if (!invNo) {
+              const normInvNo = normalizeInvoiceNumber(invNo);
+              if (!invNo || !normInvNo) {
                 failedCount++;
                 errorReport.push({
                   rowNumber: row.rowNumber,
@@ -1953,18 +2010,31 @@ export const commitSession = async (req, res) => {
                 continue;
               }
 
-              const normInvNo = invNo.toUpperCase();
               if (seenInvoiceNumbers.has(normInvNo)) {
                 skippedCount++;
                 continue;
               }
 
-              const existingInv = await Invoice.findOne({ invoiceNumber: invNo });
-              if (existingInv) {
+              const existingActiveId = activeInvoiceMap.get(normInvNo);
+              if (existingActiveId) {
                 if (action === "UPDATE") {
                   const safeData = sanitizeForUpdate("Invoice", rowData);
-                  await Invoice.findByIdAndUpdate(existingInv._id, safeData);
-                  updatedCount++;
+                  const updatedInv = await Invoice.findOneAndUpdate(
+                    { _id: existingActiveId, ...ACTIVE_INVOICE_FILTER },
+                    safeData,
+                    { returnDocument: "after" }
+                  );
+                  if (!updatedInv) {
+                    failedCount++;
+                    errorReport.push({
+                      rowNumber: row.rowNumber,
+                      originalValues: rowData,
+                      problem: "Active invoice not found for update",
+                      reason: `Invoice '${invNo}' is no longer active and cannot be updated.`,
+                    });
+                  } else {
+                    updatedCount++;
+                  }
                 } else {
                   skippedCount++;
                 }
@@ -1972,7 +2042,16 @@ export const commitSession = async (req, res) => {
                 continue;
               }
 
-              seenInvoiceNumbers.add(normInvNo);
+              if (action === "UPDATE") {
+                failedCount++;
+                errorReport.push({
+                  rowNumber: row.rowNumber,
+                  originalValues: rowData,
+                  problem: "No active invoice to update",
+                  reason: `Invoice '${invNo}' does not exist in active CRM records (soft-deleted records cannot be overwritten).`,
+                });
+                continue;
+              }
 
               const subtotal = parseFloat(rowData.subtotal) || 0;
               const totalAmt = parseFloat(rowData.totalAmount) || subtotal;
@@ -2027,10 +2106,28 @@ export const commitSession = async (req, res) => {
                 gstFile: rowData.gstFile || "",
                 paymentHistory: paymentEntries,
                 status: "Generated",
+                isDeleted: false,
               });
-              await newInv.save();
-              createdIds.invoices.push(newInv._id.toString());
-              createdCount++;
+
+              try {
+                await newInv.save();
+                seenInvoiceNumbers.add(normInvNo);
+                activeInvoiceMap.set(normInvNo, newInv._id.toString());
+                createdIds.invoices.push(newInv._id.toString());
+                createdCount++;
+              } catch (saveErr) {
+                // Never silently swallow genuine DB insertion / duplicate-key failures for Invoices
+                failedCount++;
+                errorReport.push({
+                  rowNumber: row.rowNumber,
+                  originalValues: rowData,
+                  problem:
+                    saveErr.code === 11000 || (saveErr.message && saveErr.message.includes("E11000"))
+                      ? "Duplicate key database error"
+                      : "Database write error",
+                  reason: saveErr.message,
+                });
+              }
             } else if (targetEntity === "Quotation") {
               const qtnNo = String(rowData.quotationNumber || "").trim();
               if (!qtnNo) {
