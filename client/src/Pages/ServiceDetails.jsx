@@ -25,6 +25,7 @@ import {
 } from "../utils/serviceDateCalculator";
 import { getServiceDocxUrl, getServicePdfUrl } from "../API/serviceAPI";
 import { fetchInvoiceByServiceIdAPI } from "../API/invoiceAPI";
+import { executeWithFreshToken } from "../utils/withFreshToken";
 import {
   HiOutlineDocumentText,
   HiOutlineBanknotes,
@@ -92,7 +93,9 @@ function ServiceDetails() {
     setCheckingInvoice(true);
     setInvoiceCheckError(null);
     try {
-      const res = await fetchInvoiceByServiceIdAPI(service._id, token);
+      const res = await executeWithFreshToken((freshToken) =>
+        fetchInvoiceByServiceIdAPI(service._id, freshToken)
+      );
       if (res.exists && res.invoice) {
         setExistingInvoice(res.invoice);
       } else {
@@ -115,7 +118,9 @@ function ServiceDetails() {
       setCheckingInvoice(true);
       setInvoiceCheckError(null);
 
-      fetchInvoiceByServiceIdAPI(service._id, token)
+      executeWithFreshToken((freshToken) =>
+        fetchInvoiceByServiceIdAPI(service._id, freshToken)
+      )
         .then((res) => {
           if (!isMounted) return;
           if (res.exists && res.invoice) {

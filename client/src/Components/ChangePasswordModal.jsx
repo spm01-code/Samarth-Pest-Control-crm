@@ -9,6 +9,7 @@ import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
 import { useBodyScrollLock } from "../utils/useBodyScrollLock";
 import PasswordInput from "./PasswordInput";
+import { executeWithFreshToken } from "../utils/withFreshToken";
 
 function maskEmail(email) {
   if (!email || typeof email !== "string" || !email.includes("@")) {
@@ -22,7 +23,6 @@ function maskEmail(email) {
 }
 
 function ChangePasswordModal({ isOpen, onClose }) {
-  const token = useSelector((state) => state.auth.token);
   const currentUser = useSelector((state) => state.auth.user);
 
   // Step 1 = passwords input, Step 2 = OTP verification
@@ -104,13 +104,15 @@ function ChangePasswordModal({ isOpen, onClose }) {
     setIsLoading(true);
 
     try {
-      const res = await requestPasswordChangeOTP(
-        {
-          currentPassword: passwords.currentPassword,
-          newPassword: passwords.newPassword,
-          confirmPassword: passwords.confirmPassword,
-        },
-        token
+      const res = await executeWithFreshToken((freshToken) =>
+        requestPasswordChangeOTP(
+          {
+            currentPassword: passwords.currentPassword,
+            newPassword: passwords.newPassword,
+            confirmPassword: passwords.confirmPassword,
+          },
+          freshToken
+        )
       );
 
       toast.success(res.message || "Verification code sent to your registered email.");
@@ -139,7 +141,9 @@ function ChangePasswordModal({ isOpen, onClose }) {
 
     try {
       // Send ONLY { otp } as the password was pre-validated and bound to pending challenge
-      const res = await verifyPasswordChangeAPI({ otp }, token);
+      const res = await executeWithFreshToken((freshToken) =>
+        verifyPasswordChangeAPI({ otp }, freshToken)
+      );
 
       toast.success(res.message || "Password changed successfully!");
       handleClose();
@@ -160,13 +164,15 @@ function ChangePasswordModal({ isOpen, onClose }) {
     setErrorMessage("");
 
     try {
-      const res = await requestPasswordChangeOTP(
-        {
-          currentPassword: passwords.currentPassword,
-          newPassword: passwords.newPassword,
-          confirmPassword: passwords.confirmPassword,
-        },
-        token
+      const res = await executeWithFreshToken((freshToken) =>
+        requestPasswordChangeOTP(
+          {
+            currentPassword: passwords.currentPassword,
+            newPassword: passwords.newPassword,
+            confirmPassword: passwords.confirmPassword,
+          },
+          freshToken
+        )
       );
 
       toast.success(res.message || "New verification code sent to your registered email.");

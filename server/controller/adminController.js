@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
 import Admin from "../model/adminModel.js";
@@ -7,6 +8,7 @@ import generateOTP, { hashOTP, verifyOTPHash } from "../utils/generateOTP.js";
 import {
   generateAccessToken,
   generateRefreshToken,
+  getRefreshTokenMaxAgeMs,
   hashToken,
 } from "../utils/generateTokens.js";
 import { checkIpRateLimit, resetIpRateLimit } from "../utils/rateLimiter.js";
@@ -19,7 +21,7 @@ const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes lockout
-const ABSOLUTE_SESSION_MAX_MS = 12 * 60 * 60 * 1000; // 12 hours absolute session
+const MAX_ACTIVE_SESSIONS_PER_USER = 10;
 
 // Helper to sanitize user object for responses
 const sanitizeUser = (user) => ({
@@ -34,13 +36,59 @@ const sanitizeUser = (user) => ({
   createdAt: user.createdAt,
 });
 
-// Helper for cookie options
-const getCookieOptions = () => ({
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax",
-  maxAge: ABSOLUTE_SESSION_MAX_MS,
-});
+const isSecureCrossSiteRequest = (req) => {
+  if (process.env.NODE_ENV === "production") return true;
+  if (req?.secure) return true;
+  const forwardedProto = String(req?.headers?.["x-forwarded-proto"] || "").toLowerCase();
+  if (forwardedProto.includes("https")) return true;
+  const origin = String(req?.headers?.origin || "").toLowerCase();
+  return origin.startsWith("https://");
+};
+
+// Helper for cookie options: uses SameSite=None; Secure for cross-site HTTPS in production,
+// and SameSite=Lax over local HTTP development.
+const getCookieOptions = (req, { forClear = false } = {}) => {
+  const isHttpsContext = isSecureCrossSiteRequest(req);
+  const opts = {
+    httpOnly: true,
+    secure: isHttpsContext,
+    sameSite: isHttpsContext ? "none" : "lax",
+    path: "/",
+  };
+  if (!forClear) {
+    opts.maxAge = getRefreshTokenMaxAgeMs();
+  }
+  return opts;
+};
+
+const pruneAndRegisterUserSession = (user, { sessionId, refreshToken, expiresAt, userAgent }) => {
+  const now = Date.now();
+  const activeSessions = Array.isArray(user.sessions)
+    ? user.sessions.filter(
+        (s) => s && s.sessionId && s.refreshTokenHash && new Date(s.expiresAt).getTime() > now,
+      )
+    : [];
+
+  const filtered = activeSessions.filter((s) => s.sessionId !== sessionId);
+  filtered.push({
+    sessionId,
+    refreshTokenHash: hashToken(refreshToken),
+    expiresAt,
+    createdAt: new Date(now),
+    lastUsedAt: new Date(now),
+    userAgent: String(userAgent || "").slice(0, 200),
+  });
+
+  // Cap concurrent device sessions per user (evict least-recently-used)
+  if (filtered.length > MAX_ACTIVE_SESSIONS_PER_USER) {
+    filtered.sort(
+      (a, b) => new Date(a.lastUsedAt || a.createdAt).getTime() - new Date(b.lastUsedAt || b.createdAt).getTime(),
+    );
+    user.sessions = filtered.slice(filtered.length - MAX_ACTIVE_SESSIONS_PER_USER);
+  } else {
+    user.sessions = filtered;
+  }
+};
 
 // ==========================================
 // REGISTRATION FLOW (NORMAL / EMPLOYEE)
@@ -632,17 +680,27 @@ export const loginAdmin = async (req, res) => {
     user.lockoutUntil = null;
     resetIpRateLimit(ip, false);
 
-    // Set absolute 12-hour session expiry
-    user.sessionExpiresAt = new Date(Date.now() + ABSOLUTE_SESSION_MAX_MS);
+    // Set configurable session expiry synchronized with REFRESH_TOKEN_EXPIRY
+    const sessionMaxMs = getRefreshTokenMaxAgeMs();
+    const sessionExpiresAt = new Date(Date.now() + sessionMaxMs);
+    const sessionId = crypto.randomUUID();
+
+    user.sessionExpiresAt = sessionExpiresAt;
 
     const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
+    const refreshToken = generateRefreshToken(user, { sessionId });
 
-    user.refreshToken = refreshToken;
+    pruneAndRegisterUserSession(user, {
+      sessionId,
+      refreshToken,
+      expiresAt: sessionExpiresAt,
+      userAgent: req.headers["user-agent"],
+    });
+    user.refreshToken = null;
     user.refreshTokenHash = hashToken(refreshToken);
     await user.save();
 
-    res.cookie("refreshToken", refreshToken, getCookieOptions());
+    res.cookie("refreshToken", refreshToken, getCookieOptions(req));
 
     logAuditEvent({
       req,
@@ -785,16 +843,26 @@ export const loginSecretAdmin = async (req, res) => {
     user.lockoutUntil = null;
     resetIpRateLimit(ip, true);
 
-    user.sessionExpiresAt = new Date(Date.now() + ABSOLUTE_SESSION_MAX_MS);
+    const sessionMaxMs = getRefreshTokenMaxAgeMs();
+    const sessionExpiresAt = new Date(Date.now() + sessionMaxMs);
+    const sessionId = crypto.randomUUID();
+
+    user.sessionExpiresAt = sessionExpiresAt;
 
     const accessToken = generateAccessToken(user);
-    const refreshToken = generateRefreshToken(user);
+    const refreshToken = generateRefreshToken(user, { sessionId });
 
-    user.refreshToken = refreshToken;
+    pruneAndRegisterUserSession(user, {
+      sessionId,
+      refreshToken,
+      expiresAt: sessionExpiresAt,
+      userAgent: req.headers["user-agent"],
+    });
+    user.refreshToken = null;
     user.refreshTokenHash = hashToken(refreshToken);
     await user.save();
 
-    res.cookie("refreshToken", refreshToken, getCookieOptions());
+    res.cookie("refreshToken", refreshToken, getCookieOptions(req));
 
     logAuditEvent({
       req,
@@ -839,7 +907,7 @@ export const refreshAdminToken = async (req, res) => {
     try {
       decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET);
     } catch (err) {
-      res.clearCookie("refreshToken");
+      res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
       return res.status(401).json({
         success: false,
         message: "Invalid or expired refresh token",
@@ -850,7 +918,7 @@ export const refreshAdminToken = async (req, res) => {
     const user = await Admin.findById(userId);
 
     if (!user) {
-      res.clearCookie("refreshToken");
+      res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
       return res.status(401).json({
         success: false,
         message: "User account not found",
@@ -858,84 +926,161 @@ export const refreshAdminToken = async (req, res) => {
     }
 
     if (user.isActive === false) {
-      res.clearCookie("refreshToken");
+      res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
       return res.status(403).json({
         success: false,
         message: "Account deactivated",
       });
     }
 
-    // Check tokenVersion for revocation
+    // Check tokenVersion for global revocation
     if (
       decoded.tokenVersion !== undefined &&
       user.tokenVersion !== undefined &&
       decoded.tokenVersion !== user.tokenVersion
     ) {
-      res.clearCookie("refreshToken");
+      res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
       return res.status(401).json({
         success: false,
         message: "Session has been invalidated. Please log in again.",
       });
     }
 
-    // Check absolute 12-hour session expiry
-    if (user.sessionExpiresAt && Date.now() > new Date(user.sessionExpiresAt).getTime()) {
-      user.refreshTokenHash = null;
-      user.refreshToken = null;
-      await user.save();
-      res.clearCookie("refreshToken");
-
-      logAuditEvent({
-        req,
-        userId: user._id,
-        userEmail: user.email,
-        userRole: user.role,
-        action: "SESSION_MAX_DURATION_EXCEEDED",
-        module: "AUTH",
-        status: "BLOCKED",
-      });
-
-      return res.status(401).json({
-        success: false,
-        message: "Maximum session duration (12 hours) reached. Please log in again.",
-      });
-    }
-
-    // Token reuse detection: verify incoming token against stored hash
+    const sessionMaxMs = getRefreshTokenMaxAgeMs();
     const incomingHash = hashToken(refreshToken);
-    if (!user.refreshTokenHash || user.refreshTokenHash !== incomingHash) {
-      // Possible token reuse attack detected! Invalidate all user sessions
-      user.tokenVersion = (user.tokenVersion || 0) + 1;
-      user.refreshTokenHash = null;
-      user.refreshToken = null;
-      await user.save();
-      res.clearCookie("refreshToken");
+    const now = Date.now();
+    const sessions = Array.isArray(user.sessions) ? user.sessions : [];
+    const matchedSession = decoded.sessionId
+      ? sessions.find((s) => s.sessionId === decoded.sessionId)
+      : null;
 
-      logAuditEvent({
-        req,
-        userId: user._id,
-        userEmail: user.email,
-        userRole: user.role,
-        action: "TOKEN_REUSE_DETECTED",
-        module: "AUTH",
-        status: "BLOCKED",
-      });
+    if (matchedSession) {
+      if (new Date(matchedSession.expiresAt).getTime() < now) {
+        user.sessions = sessions.filter((s) => s.sessionId !== matchedSession.sessionId);
+        await user.save();
+        res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
 
-      return res.status(401).json({
-        success: false,
-        message: "Security warning: Token reuse detected. All sessions terminated.",
-      });
+        logAuditEvent({
+          req,
+          userId: user._id,
+          userEmail: user.email,
+          userRole: user.role,
+          action: "SESSION_MAX_DURATION_EXCEEDED",
+          module: "AUTH",
+          status: "BLOCKED",
+        });
+
+        return res.status(401).json({
+          success: false,
+          message: "Session expired. Please log in again.",
+        });
+      }
+
+      if (matchedSession.refreshTokenHash !== incomingHash) {
+        // Possible token reuse attack detected! Invalidate all user sessions
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        user.sessions = [];
+        user.refreshTokenHash = null;
+        user.refreshToken = null;
+        await user.save();
+        res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
+
+        logAuditEvent({
+          req,
+          userId: user._id,
+          userEmail: user.email,
+          userRole: user.role,
+          action: "TOKEN_REUSE_DETECTED",
+          module: "AUTH",
+          status: "BLOCKED",
+        });
+
+        return res.status(401).json({
+          success: false,
+          message: "Security warning: Token reuse detected. All sessions terminated.",
+        });
+      }
+    } else {
+      // Backward compatibility ONLY for active legacy sessions created before multi-session tracking
+      // (when user.sessions is empty and legacy user.refreshTokenHash matches).
+      const hasLegacyMatch =
+        sessions.length === 0 &&
+        Boolean(user.refreshTokenHash) &&
+        user.refreshTokenHash === incomingHash;
+
+      if (!hasLegacyMatch) {
+        if (sessions.length === 0 && user.refreshTokenHash) {
+          user.tokenVersion = (user.tokenVersion || 0) + 1;
+          user.sessions = [];
+          user.refreshTokenHash = null;
+          user.refreshToken = null;
+          await user.save();
+          res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
+
+          logAuditEvent({
+            req,
+            userId: user._id,
+            userEmail: user.email,
+            userRole: user.role,
+            action: "TOKEN_REUSE_DETECTED",
+            module: "AUTH",
+            status: "BLOCKED",
+          });
+
+          return res.status(401).json({
+            success: false,
+            message: "Security warning: Token reuse detected. All sessions terminated.",
+          });
+        }
+
+        res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
+        return res.status(401).json({
+          success: false,
+          message: "Session has been invalidated. Please log in again.",
+        });
+      }
+
+      if (user.sessionExpiresAt && now > new Date(user.sessionExpiresAt).getTime()) {
+        user.refreshTokenHash = null;
+        user.refreshToken = null;
+        await user.save();
+        res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
+
+        logAuditEvent({
+          req,
+          userId: user._id,
+          userEmail: user.email,
+          userRole: user.role,
+          action: "SESSION_MAX_DURATION_EXCEEDED",
+          module: "AUTH",
+          status: "BLOCKED",
+        });
+
+        return res.status(401).json({
+          success: false,
+          message: "Session expired. Please log in again.",
+        });
+      }
     }
 
-    // Issue rotated tokens
+    // Issue rotated tokens preserving sessionId for this device
+    const activeSessionId = decoded.sessionId || crypto.randomUUID();
     const newAccessToken = generateAccessToken(user);
-    const newRefreshToken = generateRefreshToken(user);
+    const newRefreshToken = generateRefreshToken(user, { sessionId: activeSessionId });
+    const nextSessionExpiresAt = new Date(now + sessionMaxMs);
 
-    user.refreshToken = newRefreshToken;
+    pruneAndRegisterUserSession(user, {
+      sessionId: activeSessionId,
+      refreshToken: newRefreshToken,
+      expiresAt: nextSessionExpiresAt,
+      userAgent: req.headers["user-agent"],
+    });
+    user.sessionExpiresAt = nextSessionExpiresAt;
+    user.refreshToken = null;
     user.refreshTokenHash = hashToken(newRefreshToken);
     await user.save();
 
-    res.cookie("refreshToken", newRefreshToken, getCookieOptions());
+    res.cookie("refreshToken", newRefreshToken, getCookieOptions(req));
 
     res.status(200).json({
       success: true,
@@ -944,10 +1089,10 @@ export const refreshAdminToken = async (req, res) => {
       admin: sanitizeUser(user),
     });
   } catch (error) {
-    res.clearCookie("refreshToken");
-    res.status(401).json({
+    console.error(`[Refresh Token Error]: ${error.message}`);
+    res.status(500).json({
       success: false,
-      message: error.message || "Invalid or expired refresh token",
+      message: "Temporary server error while refreshing session. Please retry.",
     });
   }
 };
@@ -958,20 +1103,33 @@ export const refreshAdminToken = async (req, res) => {
 
 export const logoutUser = async (req, res) => {
   try {
-    const refreshToken = req.cookies?.refreshToken;
+    const refreshToken = req.cookies?.refreshToken || req.body?.refreshToken;
     let userId = req.user?._id || req.admin?._id;
+    let sessionId = null;
 
-    if (!userId && refreshToken) {
+    if (refreshToken) {
       try {
         const decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET);
-        userId = decoded.adminId || decoded.id;
+        if (!userId) {
+          userId = decoded.adminId || decoded.id;
+        }
+        sessionId = decoded.sessionId || null;
       } catch (e) {}
     }
 
     if (userId) {
       const user = await Admin.findById(userId);
       if (user) {
-        user.refreshTokenHash = null;
+        const incomingHash = refreshToken ? hashToken(refreshToken) : null;
+        if (sessionId && Array.isArray(user.sessions) && user.sessions.length > 0) {
+          user.sessions = user.sessions.filter((s) => s.sessionId !== sessionId);
+          if (user.sessions.length === 0 || (incomingHash && user.refreshTokenHash === incomingHash)) {
+            user.refreshTokenHash = null;
+          }
+        } else {
+          user.sessions = [];
+          user.refreshTokenHash = null;
+        }
         user.refreshToken = null;
         await user.save();
 
@@ -987,18 +1145,14 @@ export const logoutUser = async (req, res) => {
       }
     }
 
-    res.clearCookie("refreshToken", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-    });
+    res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
 
     return res.status(200).json({
       success: true,
       message: "Logged out successfully",
     });
   } catch (error) {
-    res.clearCookie("refreshToken");
+    res.clearCookie("refreshToken", getCookieOptions(req, { forClear: true }));
     return res.status(200).json({
       success: true,
       message: "Logged out",
@@ -1186,7 +1340,9 @@ export const verifyPasswordChange = async (req, res) => {
     user.resetPasswordOtpAttempts = 0;
     user.lastResetPasswordOtpSentAt = null;
     user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.sessions = [];
     user.refreshTokenHash = null;
+    user.refreshToken = null;
 
     await user.save();
 
@@ -1218,7 +1374,7 @@ export const verifyPasswordChange = async (req, res) => {
 export const getAllUsers = async (req, res) => {
   try {
     const users = await Admin.find()
-      .select("-password -otp -resetPasswordOtp -pendingPassword -refreshToken -refreshTokenHash")
+      .select("-password -otp -resetPasswordOtp -pendingPassword -refreshToken -refreshTokenHash -sessions")
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -1275,7 +1431,9 @@ export const updateUserRole = async (req, res) => {
     targetUser.role = role;
     // Invalidate target user's active tokens immediately
     targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
+    targetUser.sessions = [];
     targetUser.refreshTokenHash = null;
+    targetUser.refreshToken = null;
 
     await targetUser.save();
 
@@ -1342,7 +1500,9 @@ export const toggleUserStatus = async (req, res) => {
 
     targetUser.isActive = Boolean(isActive);
     targetUser.tokenVersion = (targetUser.tokenVersion || 0) + 1;
+    targetUser.sessions = [];
     targetUser.refreshTokenHash = null;
+    targetUser.refreshToken = null;
 
     await targetUser.save();
 

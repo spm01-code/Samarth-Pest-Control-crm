@@ -27,7 +27,7 @@ const authMiddleware = async (req, res, next) => {
     const userId = decoded.adminId || decoded.id;
 
     // Find user in database
-    const user = await Admin.findById(userId).select("-password -refreshToken -refreshTokenHash");
+    const user = await Admin.findById(userId).select("-password -refreshToken -refreshTokenHash -sessions");
 
     if (!user) {
       return res.status(404).json({

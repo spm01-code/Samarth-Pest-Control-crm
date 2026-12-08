@@ -63,7 +63,11 @@ export const refreshSession = createAsyncThunk(
     try {
       return await refreshAccessToken();
     } catch (error) {
-      return thunkAPI.rejectWithValue(error.message);
+      return thunkAPI.rejectWithValue({
+        message: error.message || "Session refresh failed",
+        status: error.status || null,
+        isAuthFailure: Boolean(error.isAuthFailure),
+      });
     }
   }
 );
@@ -74,19 +78,36 @@ export const performLogout = createAsyncThunk(
   async (_, { dispatch }) => {
     try {
       await logoutUserAPI();
-    } catch (e) {
+    } catch {
       // Ignore network errors on logout
     } finally {
       dispatch(authSlice.actions.logout());
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          const ch = new BroadcastChannel("spm_auth_channel");
+          ch.postMessage({ type: "LOGOUT" });
+          ch.close();
+        } catch {
+          // Ignore BroadcastChannel errors
+        }
+      }
     }
   }
 );
+
+const readStoredUser = () => {
+  try {
+    return JSON.parse(localStorage.getItem("admin")) || null;
+  } catch {
+    return null;
+  }
+};
 
 const authSlice = createSlice({
   name: "auth",
 
   initialState: {
-    user: JSON.parse(localStorage.getItem("admin")) || null,
+    user: readStoredUser(),
     token: localStorage.getItem("accessToken") || null,
     loading: false,
     error: null,
@@ -101,6 +122,11 @@ const authSlice = createSlice({
 
       localStorage.removeItem("accessToken");
       localStorage.removeItem("admin");
+    },
+
+    syncAuthFromStorage: (state) => {
+      state.token = localStorage.getItem("accessToken") || null;
+      state.user = readStoredUser();
     },
 
     clearError: (state) => {
@@ -188,16 +214,27 @@ const authSlice = createSlice({
         localStorage.setItem("admin", JSON.stringify(action.payload.admin));
       })
       .addCase(refreshSession.rejected, (state, action) => {
-        state.user = null;
-        state.token = null;
-        state.error = action.payload;
+        const isAuthFailure =
+          typeof action.payload === "object" && action.payload !== null
+            ? Boolean(action.payload.isAuthFailure)
+            : true;
+        state.error =
+          typeof action.payload === "object" && action.payload !== null
+            ? action.payload.message
+            : action.payload;
 
-        localStorage.removeItem("accessToken");
-        localStorage.removeItem("admin");
+        // Only clear local session if refresh genuinely failed due to auth/revocation,
+        // never on temporary network or 5xx outages.
+        if (isAuthFailure) {
+          state.user = null;
+          state.token = null;
+          localStorage.removeItem("accessToken");
+          localStorage.removeItem("admin");
+        }
       });
   },
 });
 
-export const { logout, clearError } = authSlice.actions;
+export const { logout, syncAuthFromStorage, clearError } = authSlice.actions;
 
 export default authSlice.reducer;

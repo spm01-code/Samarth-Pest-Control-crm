@@ -116,12 +116,23 @@ export const refreshAccessToken = async () => {
   const res = await fetch(`${BASE_URL}/admin/refresh`, {
     method: "POST",
     credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+    },
   });
 
-  const result = await res.json();
+  const result = await res.json().catch(() => ({}));
 
   if (!res.ok) {
-    throw new Error(result.message || "Session expired");
+    const err = new Error(
+      result.message ||
+        (res.status >= 500
+          ? "Temporary server error while refreshing session"
+          : "Session expired"),
+    );
+    err.status = res.status;
+    err.isAuthFailure = res.status === 401 || res.status === 403;
+    throw err;
   }
 
   return result;

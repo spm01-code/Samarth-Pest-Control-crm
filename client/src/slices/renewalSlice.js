@@ -1,9 +1,13 @@
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import { createRenewalAPI, deleteRenewalAPI, bulkDeleteRenewalsAPI, fetchRenewalByIdAPI, fetchRenewalsAPI, updateRenewalAPI } from "../API/renewalAPI";
+import withFreshToken from "../utils/withFreshToken";
 
 const call = (api) => async (value, thunkAPI) => {
-  try { return await api(value, thunkAPI.getState().auth.token); }
-  catch (error) { return thunkAPI.rejectWithValue(error.message); }
+  try {
+    return await withFreshToken(thunkAPI, (token) => api(value, token));
+  } catch (error) {
+    return thunkAPI.rejectWithValue(error.message);
+  }
 };
 
 export const createRenewal = createAsyncThunk("renewal/create", call((data, token) => createRenewalAPI(data, token)));

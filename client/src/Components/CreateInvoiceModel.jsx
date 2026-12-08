@@ -9,6 +9,7 @@ import { getErrorMessage } from "../utils/errorHandler";
 import { fetchCompanySettingsAPI } from "../API/companySettingAPI";
 import ServiceSelectDropdown from "./ServiceSelectDropdown";
 import { useScrollLock } from "../hooks/useScrollLock";
+import { executeWithFreshToken } from "../utils/withFreshToken";
 
 function CreateInvoiceModal({
   isOpen,
@@ -99,7 +100,7 @@ function CreateInvoiceModal({
       });
 
       if (token) {
-        fetchCompanySettingsAPI(token)
+        executeWithFreshToken((freshToken) => fetchCompanySettingsAPI(freshToken))
           .then((data) => {
             if (data?.success && data?.settings) {
               const hsn = data.settings.defaultHsnCode || "998531";

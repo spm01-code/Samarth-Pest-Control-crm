@@ -30,6 +30,7 @@ import {
   triggerImportBackup,
   getImportBatches,
 } from "../API/importAPI";
+import { executeWithFreshToken } from "../utils/withFreshToken";
 import { toast } from "../utils/toast";
 
 // Searchable Select Dropdown with search filter
@@ -232,7 +233,7 @@ function Upload() {
   // Load Helpers when stepping into mapping/preview
   useEffect(() => {
     if (token && step >= 2) {
-      getImportHelpers(token)
+      executeWithFreshToken((freshToken) => getImportHelpers(freshToken))
         .then((res) => {
           setHelperCustomers(res.customers || []);
           setHelperEmployees(res.employees || []);
@@ -263,7 +264,9 @@ function Upload() {
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await uploadImportFile(selectedFile, token);
+      const res = await executeWithFreshToken((freshToken) =>
+        uploadImportFile(selectedFile, freshToken)
+      );
       setImportSessionId(res.importSessionId);
       setSheetNames(res.sheetNames || []);
       if (res.sheetNames && res.sheetNames.length > 0) {
@@ -283,7 +286,9 @@ function Upload() {
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await selectImportSheet(importSessionId, selectedSheet, token);
+      const res = await executeWithFreshToken((freshToken) =>
+        selectImportSheet(importSessionId, selectedSheet, freshToken)
+      );
       setHeaders(res.headers || []);
       setColumns(res.columns || []);
       setSampleRows(res.sampleRows || []);
@@ -320,14 +325,16 @@ function Upload() {
     setLoading(true);
     setErrorMsg("");
     try {
-      const res = await validateImportSession(
-        {
-          importSessionId,
-          selectedSheet,
-          targetEntity,
-          mappings,
-        },
-        token
+      const res = await executeWithFreshToken((freshToken) =>
+        validateImportSession(
+          {
+            importSessionId,
+            selectedSheet,
+            targetEntity,
+            mappings,
+          },
+          freshToken
+        )
       );
       setValidationSummary(res.summary);
       setFieldConflicts(res.fieldConflicts || []);
@@ -392,12 +399,14 @@ function Upload() {
         }));
       }
 
-      const res = await commitImportSession(
-        {
-          importSessionId,
-          choices,
-        },
-        token
+      const res = await executeWithFreshToken((freshToken) =>
+        commitImportSession(
+          {
+            importSessionId,
+            choices,
+          },
+          freshToken
+        )
       );
       setCommitSummary(res.summary);
       setErrorReport(res.errorReport || []);
@@ -413,7 +422,9 @@ function Upload() {
   const handleTriggerBackup = async () => {
     setBackingUp(true);
     try {
-      const res = await triggerImportBackup(token);
+      const res = await executeWithFreshToken((freshToken) =>
+        triggerImportBackup(freshToken)
+      );
       setBackupStatus(res);
       toast.success("Pre-migration database backup created and verified!");
     } catch (err) {
@@ -426,7 +437,9 @@ function Upload() {
   // Load Past Batches
   const handleLoadBatches = async () => {
     try {
-      const res = await getImportBatches(token);
+      const res = await executeWithFreshToken((freshToken) =>
+        getImportBatches(freshToken)
+      );
       setImportBatches(res.batches || []);
       setShowBatchesModal(true);
     } catch (err) {
@@ -439,7 +452,9 @@ function Upload() {
     if (!window.confirm(`Are you sure you want to rollback batch ${batchId}? This will delete created records and release allocated Job Numbers.`)) return;
     setRollingBack(true);
     try {
-      const res = await rollbackImportBatch(batchId, token);
+      const res = await executeWithFreshToken((freshToken) =>
+        rollbackImportBatch(batchId, freshToken)
+      );
       toast.success(res.message || "Batch rolled back successfully.");
       handleLoadBatches();
     } catch (err) {

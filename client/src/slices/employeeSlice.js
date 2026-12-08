@@ -11,15 +11,16 @@ import {
   deleteEmployeeAPI,
   bulkDeleteEmployeesAPI,
 } from "../API/employeesAPI";
+import withFreshToken from "../utils/withFreshToken";
 
 // FETCH ALL EMPLOYEES
 export const fetchEmployees = createAsyncThunk(
   "employee/fetchEmployees",
   async (_, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchEmployeesAPI(token);
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchEmployeesAPI(token)
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -31,9 +32,9 @@ export const fetchEmployee = createAsyncThunk(
   "employee/fetchEmployee",
   async (id, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchEmployeeAPI(id, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchEmployeeAPI(id, token)
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -45,11 +46,8 @@ export const createEmployee = createAsyncThunk(
   "employee/createEmployee",
   async (employeeData, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await createEmployeeAPI(
-        employeeData,
-        token
+      return await withFreshToken(thunkAPI, (token) =>
+        createEmployeeAPI(employeeData, token)
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
@@ -62,12 +60,8 @@ export const updateEmployee = createAsyncThunk(
   "employee/updateEmployee",
   async ({ id, employeeData }, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await updateEmployeeAPI(
-        id,
-        employeeData,
-        token
+      return await withFreshToken(thunkAPI, (token) =>
+        updateEmployeeAPI(id, employeeData, token)
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
@@ -80,9 +74,9 @@ export const deleteEmployee = createAsyncThunk(
   "employee/deleteEmployee",
   async (id, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      await deleteEmployeeAPI(id, token);
+      await withFreshToken(thunkAPI, (token) =>
+        deleteEmployeeAPI(id, token)
+      );
 
       return id;
     } catch (error) {
@@ -96,8 +90,9 @@ export const bulkDeleteEmployees = createAsyncThunk(
   "employee/bulkDeleteEmployees",
   async (ids, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-      return await bulkDeleteEmployeesAPI(ids, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        bulkDeleteEmployeesAPI(ids, token)
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }

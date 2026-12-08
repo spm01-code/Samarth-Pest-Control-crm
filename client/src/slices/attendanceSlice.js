@@ -9,15 +9,16 @@ import {
   fetchEmployeeAttendanceAPI,
   fetchMonthlyAttendanceAPI,
 } from "../API/attendanceAPI";
+import withFreshToken from "../utils/withFreshToken";
 
 // FETCH ATTENDANCE BY DATE
 export const fetchAttendanceByDate = createAsyncThunk(
   "attendance/fetchAttendanceByDate",
   async (date, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchAttendanceByDateAPI(date, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchAttendanceByDateAPI(date, token)
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -29,9 +30,9 @@ export const markAttendance = createAsyncThunk(
   "attendance/markAttendance",
   async (attendanceData, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await markAttendanceAPI(attendanceData, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        markAttendanceAPI(attendanceData, token)
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -43,11 +44,8 @@ export const fetchEmployeeAttendance = createAsyncThunk(
   "attendance/fetchEmployeeAttendance",
   async (employeeId, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchEmployeeAttendanceAPI(
-        employeeId,
-        token
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchEmployeeAttendanceAPI(employeeId, token)
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
@@ -60,12 +58,8 @@ export const fetchMonthlyAttendance = createAsyncThunk(
   "attendance/fetchMonthlyAttendance",
   async ({ month, year }, thunkAPI) => {
     try {
-      const token = thunkAPI.getState().auth.token;
-
-      return await fetchMonthlyAttendanceAPI(
-        month,
-        year,
-        token
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchMonthlyAttendanceAPI(month, year, token)
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);

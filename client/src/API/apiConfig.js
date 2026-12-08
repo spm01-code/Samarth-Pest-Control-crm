@@ -1,5 +1,5 @@
 const getApiUrl = () => {
-  const envUrl = import.meta.env.VITE_API_URL;
+  const envUrl = import.meta.env?.VITE_API_URL;
   if (envUrl && envUrl.trim()) {
     const cleanUrl = String(envUrl).trim().replace(/\/$/, "");
     if (

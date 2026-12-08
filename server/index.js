@@ -29,6 +29,7 @@ import jobNumberRoutes from "./routes/jobNumberRoute.js";
 import packageRoutes from "./routes/packageRoute.js";
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = process.env.PORT || 8000;
 
 // Middlewares

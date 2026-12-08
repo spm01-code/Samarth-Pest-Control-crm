@@ -11,6 +11,7 @@ import {
   deleteInvoiceAPI,
   bulkDeleteInvoicesAPI,
 } from "../API/invoiceAPI";
+import withFreshToken from "../utils/withFreshToken";
 
 // =====================
 // Create Invoice
@@ -21,18 +22,14 @@ export const createInvoice =
     "invoice/createInvoice",
     async (
       invoiceData,
-      { getState, rejectWithValue }
+      thunkAPI
     ) => {
       try {
-        const token =
-          getState().auth.token;
-
-        return await createInvoiceAPI(
-          invoiceData,
-          token
+        return await withFreshToken(thunkAPI, (token) =>
+          createInvoiceAPI(invoiceData, token)
         );
       } catch (error) {
-        return rejectWithValue(
+        return thunkAPI.rejectWithValue(
           error.message
         );
       }
@@ -46,16 +43,13 @@ export const createInvoice =
 export const fetchInvoices =
   createAsyncThunk(
     "invoice/fetchInvoices",
-    async (_, { getState, rejectWithValue }) => {
+    async (_, thunkAPI) => {
       try {
-        const token =
-          getState().auth.token;
-
-        return await fetchInvoicesAPI(
-          token
+        return await withFreshToken(thunkAPI, (token) =>
+          fetchInvoicesAPI(token)
         );
       } catch (error) {
-        return rejectWithValue(
+        return thunkAPI.rejectWithValue(
           error.message
         );
       }
@@ -71,18 +65,14 @@ export const fetchInvoiceById =
     "invoice/fetchInvoiceById",
     async (
       id,
-      { getState, rejectWithValue }
+      thunkAPI
     ) => {
       try {
-        const token =
-          getState().auth.token;
-
-        return await fetchInvoiceByIdAPI(
-          id,
-          token
+        return await withFreshToken(thunkAPI, (token) =>
+          fetchInvoiceByIdAPI(id, token)
         );
       } catch (error) {
-        return rejectWithValue(
+        return thunkAPI.rejectWithValue(
           error.message
         );
       }
@@ -98,19 +88,14 @@ export const updateInvoice =
     "invoice/updateInvoice",
     async (
       { id, invoiceData },
-      { getState, rejectWithValue }
+      thunkAPI
     ) => {
       try {
-        const token =
-          getState().auth.token;
-
-        return await updateInvoiceAPI(
-          id,
-          invoiceData,
-          token
+        return await withFreshToken(thunkAPI, (token) =>
+          updateInvoiceAPI(id, invoiceData, token)
         );
       } catch (error) {
-        return rejectWithValue(
+        return thunkAPI.rejectWithValue(
           error.message
         );
       }
@@ -126,20 +111,16 @@ export const deleteInvoice =
     "invoice/deleteInvoice",
     async (
       id,
-      { getState, rejectWithValue }
+      thunkAPI
     ) => {
       try {
-        const token =
-          getState().auth.token;
-
-        await deleteInvoiceAPI(
-          id,
-          token
+        await withFreshToken(thunkAPI, (token) =>
+          deleteInvoiceAPI(id, token)
         );
 
         return id;
       } catch (error) {
-        return rejectWithValue(
+        return thunkAPI.rejectWithValue(
           error.message
         );
       }
@@ -152,12 +133,13 @@ export const deleteInvoice =
 
 export const bulkDeleteInvoices = createAsyncThunk(
   "invoice/bulkDeleteInvoices",
-  async (ids, { getState, rejectWithValue }) => {
+  async (ids, thunkAPI) => {
     try {
-      const token = getState().auth.token;
-      return await bulkDeleteInvoicesAPI(ids, token);
+      return await withFreshToken(thunkAPI, (token) =>
+        bulkDeleteInvoicesAPI(ids, token)
+      );
     } catch (error) {
-      return rejectWithValue(error.message);
+      return thunkAPI.rejectWithValue(error.message);
     }
   }
 );
