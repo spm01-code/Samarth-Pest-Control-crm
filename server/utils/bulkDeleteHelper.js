@@ -3,14 +3,18 @@ import logAuditEvent from "./auditLogger.js";
 
 const isTransactionUnsupportedError = (err) => {
   if (!err) return false;
-  const msg = String(err.message || "");
-  return (
-    err.code === 20 ||
-    err.codeName === "IllegalOperation" ||
-    msg.includes("Transaction numbers are only allowed on a replica set member") ||
-    msg.includes("Sessions are not supported") ||
-    msg.includes("does not support transactions")
-  );
+  const candidates = [err, err.originalError, err.cause].filter(Boolean);
+  return candidates.some((e) => {
+    const msg = String(e.message || e.errmsg || "");
+    return (
+      e.code === 20 ||
+      e.codeName === "IllegalOperation" ||
+      msg.includes("Transaction numbers are only allowed on a replica set member") ||
+      msg.includes("Sessions are not supported") ||
+      msg.includes("does not support transactions") ||
+      msg.includes("does not support retryable writes")
+    );
+  });
 };
 
 /**

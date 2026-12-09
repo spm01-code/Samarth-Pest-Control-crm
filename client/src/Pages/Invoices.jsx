@@ -7,8 +7,9 @@ import {
   bulkDeleteInvoices,
 } from "../slices/invoiceSlice";
 import { FaPlus } from "react-icons/fa";
-import { HiOutlineEye, HiOutlineUser, HiOutlineTrash } from "react-icons/hi2";
+import { HiOutlineEye, HiOutlinePencilSquare, HiOutlineUser, HiOutlineTrash } from "react-icons/hi2";
 import CreateInvoiceModal from "../Components/CreateInvoiceModel";
+import EditInvoiceModal from "../Components/EditInvoiceModel";
 import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
 import TooltipCell from "../Components/TooltipCell";
@@ -28,6 +29,7 @@ function InvoicePage() {
   const { isAdmin } = usePermission();
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [editingInvoice, setEditingInvoice] = useState(null);
   const [statusFilter, setStatusFilter] = useState("All");
   const [invoiceTypeFilter, setInvoiceTypeFilter] = useState("All");
   const [search, setSearch] = useState("");
@@ -267,7 +269,7 @@ function InvoicePage() {
           { key: "payment", label: "Payment", width: "12%" },
           { key: "status", label: "Status", width: "10%" },
           { key: "dueDate", label: "Due Date", width: "11%" },
-          { key: "actions", label: "Actions", width: "160px" },
+          { key: "actions", label: "Actions", width: "200px" },
         ]}
         loading={loading}
         error={error}
@@ -338,7 +340,7 @@ function InvoicePage() {
               {formatDate(invoice.dueDate)}
             </td>
 
-            <td className="p-3.5 sticky right-0 bg-white group-hover:bg-slate-50 border-l border-slate-100 shadow-[-4px_0px_8px_rgba(0,0,0,0.03)] z-10 w-[160px]">
+            <td className="p-3.5 sticky right-0 bg-white group-hover:bg-slate-50 border-l border-slate-100 shadow-[-4px_0px_8px_rgba(0,0,0,0.03)] z-10 w-[200px]">
               <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
@@ -349,6 +351,17 @@ function InvoicePage() {
                   <HiOutlineEye className="size-3.5 shrink-0" />
                   View
                 </button>
+
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingInvoice(invoice)}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700 transition hover:bg-amber-100 hover:border-amber-300 cursor-pointer"
+                    title="Edit Invoice"
+                  >
+                    <HiOutlinePencilSquare className="size-3.5 shrink-0" />
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -380,6 +393,15 @@ function InvoicePage() {
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
       />
+
+      {editingInvoice && (
+        <EditInvoiceModal
+          isOpen={Boolean(editingInvoice)}
+          onClose={() => setEditingInvoice(null)}
+          invoice={editingInvoice}
+          onUpdated={() => dispatch(fetchInvoices())}
+        />
+      )}
 
       <BulkDeleteConfirmModal
         isOpen={showBulkConfirm}

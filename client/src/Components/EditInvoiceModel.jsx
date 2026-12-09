@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { updateInvoice } from "../slices/invoiceSlice";
@@ -7,12 +7,140 @@ import { getErrorMessage } from "../utils/errorHandler";
 import { formatDateForInput } from "../utils/dateUtils";
 import { useScrollLock } from "../hooks/useScrollLock";
 
+const roundCurrency = (val) =>
+  Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
+
+const numberToWords = (amount) => {
+  const ones = [
+    "",
+    "One",
+    "Two",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+    "Ten",
+    "Eleven",
+    "Twelve",
+    "Thirteen",
+    "Fourteen",
+    "Fifteen",
+    "Sixteen",
+    "Seventeen",
+    "Eighteen",
+    "Nineteen",
+  ];
+  const tens = [
+    "",
+    "",
+    "Twenty",
+    "Thirty",
+    "Forty",
+    "Fifty",
+    "Sixty",
+    "Seventy",
+    "Eighty",
+    "Ninety",
+  ];
+  const convertBelowHundred = (n) => {
+    if (n < 20) return ones[n];
+    return `${tens[Math.floor(n / 10)]} ${ones[n % 10]}`.trim();
+  };
+  const convertBelowThousand = (n) => {
+    const hundred = Math.floor(n / 100);
+    const rest = n % 100;
+    if (hundred && rest) return `${ones[hundred]} Hundred ${convertBelowHundred(rest)}`;
+    if (hundred) return `${ones[hundred]} Hundred`;
+    return convertBelowHundred(rest);
+  };
+  const rupees = Math.round(Number(amount || 0));
+  if (rupees === 0) return "Zero";
+  const crore = Math.floor(rupees / 10000000);
+  const lakh = Math.floor((rupees % 10000000) / 100000);
+  const thousand = Math.floor((rupees % 100000) / 1000);
+  const rest = rupees % 1000;
+  let words = "";
+  if (crore) words += `${convertBelowThousand(crore)} Crore `;
+  if (lakh) words += `${convertBelowThousand(lakh)} Lakh `;
+  if (thousand) words += `${convertBelowThousand(thousand)} Thousand `;
+  if (rest) words += convertBelowThousand(rest);
+  return words.trim();
+};
+
+const resolveStoredRate = (invoice, pctField, amtField) => {
+  const pct = Number(invoice?.tax?.[pctField] || 0);
+  if (pct > 0) return pct;
+  const amt = Number(invoice?.tax?.[amtField] || 0);
+  const sub = Number(invoice?.subtotal || 0);
+  if (amt > 0 && sub > 0) {
+    return roundCurrency((amt / sub) * 100);
+  }
+  return 0;
+};
+
+const computeTotals = ({
+  subtotal,
+  invoiceType,
+  taxMode,
+  cgstPercentage,
+  sgstPercentage,
+  igstPercentage,
+  amountPaid,
+}) => {
+  const rawSub = subtotal === "" || subtotal === null || subtotal === undefined ? NaN : Number(subtotal);
+  const isValidSubtotal = Number.isFinite(rawSub) && rawSub >= 0;
+  const safeSubtotal = isValidSubtotal ? roundCurrency(rawSub) : 0;
+
+  const isGst = invoiceType === "GST";
+  const isInter = isGst && taxMode === "INTER_STATE";
+
+  const cgstRate = isGst && !isInter ? Math.max(0, Number(cgstPercentage || 0)) : 0;
+  const sgstRate = isGst && !isInter ? Math.max(0, Number(sgstPercentage || 0)) : 0;
+  const igstRate = isGst && isInter ? Math.max(0, Number(igstPercentage || 0)) : 0;
+
+  const cgstAmount = roundCurrency((safeSubtotal * cgstRate) / 100);
+  const sgstAmount = roundCurrency((safeSubtotal * sgstRate) / 100);
+  const igstAmount = roundCurrency((safeSubtotal * igstRate) / 100);
+  const totalTax = roundCurrency(cgstAmount + sgstAmount + igstAmount);
+  const totalAmount = roundCurrency(safeSubtotal + totalTax);
+
+  const rawPaid = amountPaid === "" || amountPaid === null || amountPaid === undefined ? 0 : Number(amountPaid);
+  const isValidPaid = Number.isFinite(rawPaid) && rawPaid >= 0;
+  const safePaid = isValidPaid ? roundCurrency(rawPaid) : 0;
+  const balanceAmount = roundCurrency(totalAmount - safePaid);
+
+  return {
+    isValidSubtotal,
+    safeSubtotal,
+    cgstAmount,
+    sgstAmount,
+    igstAmount,
+    totalTax,
+    totalAmount,
+    isValidPaid,
+    safePaid,
+    balanceAmount,
+  };
+};
+
 const getInitialFormData = (invoice) => {
-  const hasIgst = (invoice?.tax?.igstPercentage > 0 || invoice?.tax?.igstAmount > 0);
+  const cgstPercentage = resolveStoredRate(invoice, "cgstPercentage", "cgstAmount");
+  const sgstPercentage = resolveStoredRate(invoice, "sgstPercentage", "sgstAmount");
+  const igstPercentage = resolveStoredRate(invoice, "igstPercentage", "igstAmount");
+  const hasIgst = igstPercentage > 0 || Number(invoice?.tax?.igstAmount || 0) > 0;
+  const initialSubtotal =
+    invoice?.subtotal !== undefined && invoice?.subtotal !== null
+      ? invoice.subtotal
+      : invoice?.totalAmount ?? 0;
+
   return {
     invoiceNumber: invoice?.invoiceNumber || "",
     invoiceType: invoice?.invoiceType || "GST",
     taxMode: hasIgst ? "INTER_STATE" : "INTRA_STATE",
+    subtotal: initialSubtotal,
     dueDate: formatDateForInput(invoice?.dueDate),
     workOrderNumber: invoice?.workOrderNumber || "",
     workOrderDate: formatDateForInput(invoice?.workOrderDate),
@@ -24,13 +152,13 @@ const getInitialFormData = (invoice) => {
     treatmentType: invoice?.treatmentType || "",
     hsnCode: invoice?.hsnCode || "",
     sacCode: invoice?.sacCode || "",
-    cgstPercentage: invoice?.tax?.cgstPercentage ?? 0,
-    sgstPercentage: invoice?.tax?.sgstPercentage ?? 0,
-    igstPercentage: invoice?.tax?.igstPercentage ?? 0,
+    cgstPercentage,
+    sgstPercentage,
+    igstPercentage,
     amountInWords: invoice?.amountInWords || "",
     paymentStatus: invoice?.paymentStatus || "Pending",
     paymentMethod: invoice?.paymentMethod || "",
-    amountPaid: invoice?.amountPaid || 0,
+    amountPaid: invoice?.amountPaid ?? 0,
     paymentDate: formatDateForInput(invoice?.paymentDate),
     transactionReference:
       invoice?.transactionReference || "",
@@ -38,6 +166,7 @@ const getInitialFormData = (invoice) => {
     pdfFileName: invoice?.pdfFileName || "",
     pdfPath: invoice?.pdfPath || "",
     status: invoice?.status || "Generated",
+    revisionReason: "",
   };
 };
 
@@ -54,44 +183,123 @@ function EditInvoiceModal({
   const [formData, setFormData] = useState(
     getInitialFormData(invoice)
   );
+  const [isAmountInWordsManual, setIsAmountInWordsManual] = useState(() => {
+    const existingWords = String(invoice?.amountInWords || "").trim().toLowerCase();
+    if (!existingWords) return false;
+    const autoWords = `Rupees ${numberToWords(invoice?.totalAmount ?? 0)} Only`.toLowerCase();
+    return existingWords !== autoWords;
+  });
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+
+  const recordedHistorySum = useMemo(
+    () =>
+      roundCurrency(
+        (invoice?.paymentHistory || []).reduce(
+          (sum, entry) => sum + Number(entry?.receivedAmount || 0),
+          0,
+        ),
+      ),
+    [invoice],
+  );
+
+  const summary = useMemo(() => computeTotals(formData), [formData]);
+
+  const applyDerivedUpdates = (nextData, forceAutoWords = false) => {
+    const nextSummary = computeTotals(nextData);
+    const updated = { ...nextData };
+
+    if (!isAmountInWordsManual || forceAutoWords) {
+      updated.amountInWords = `Rupees ${numberToWords(nextSummary.totalAmount)} Only`;
+    }
+
+    if (
+      updated.paymentStatus !== "Cancelled" &&
+      updated.paymentStatus !== "Overdue"
+    ) {
+      if (
+        nextSummary.balanceAmount <= 0 &&
+        nextSummary.totalAmount > 0 &&
+        nextSummary.safePaid >= nextSummary.totalAmount
+      ) {
+        updated.paymentStatus = "Paid";
+      } else if (nextSummary.safePaid > 0) {
+        updated.paymentStatus = "Partially Paid";
+      } else {
+        updated.paymentStatus = "Pending";
+      }
+    }
+
+    return updated;
+  };
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
+    const { name, value } = e.target;
+    setSubmitError("");
+
+    if (name === "amountInWords") {
+      setIsAmountInWordsManual(value.trim() !== "");
+      setFormData((prev) => ({ ...prev, amountInWords: value }));
+      return;
+    }
+
+    const amountAffectingFields = new Set([
+      "subtotal",
+      "invoiceType",
+      "cgstPercentage",
+      "sgstPercentage",
+      "igstPercentage",
+      "amountPaid",
+    ]);
+
+    setFormData((prev) => {
+      const next = { ...prev, [name]: value };
+      if (amountAffectingFields.has(name)) {
+        return applyDerivedUpdates(next);
+      }
+      return next;
     });
   };
 
   const handleTaxModeChange = (mode) => {
+    setSubmitError("");
     if (mode === "INTER_STATE") {
       const combinedRate =
         Number(formData.cgstPercentage || 0) + Number(formData.sgstPercentage || 0);
-      setFormData((prev) => ({
-        ...prev,
-        taxMode: "INTER_STATE",
-        igstPercentage: combinedRate > 0 ? combinedRate : 18,
-        cgstPercentage: 0,
-        sgstPercentage: 0,
-      }));
+      setFormData((prev) =>
+        applyDerivedUpdates({
+          ...prev,
+          taxMode: "INTER_STATE",
+          igstPercentage: combinedRate > 0 ? combinedRate : 18,
+          cgstPercentage: 0,
+          sgstPercentage: 0,
+        }),
+      );
     } else {
       const igst = Number(formData.igstPercentage || 0);
       const splitRate = igst > 0 ? Number((igst / 2).toFixed(2)) : 9;
-      setFormData((prev) => ({
-        ...prev,
-        taxMode: "INTRA_STATE",
-        cgstPercentage: splitRate,
-        sgstPercentage: splitRate,
-        igstPercentage: 0,
-      }));
+      setFormData((prev) =>
+        applyDerivedUpdates({
+          ...prev,
+          taxMode: "INTRA_STATE",
+          cgstPercentage: splitRate,
+          sgstPercentage: splitRate,
+          igstPercentage: 0,
+        }),
+      );
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setSubmitError("");
 
     const trimmedInvoiceNumber = String(formData.invoiceNumber || "").trim();
     if (!trimmedInvoiceNumber) {
-      toast.error("Invoice number is required.");
+      const msg = "Invoice number is required.";
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -103,24 +311,66 @@ function EditInvoiceModal({
     );
 
     if (isDuplicate) {
-      toast.error(
-        "This invoice number already exists. Please enter a different invoice number."
-      );
+      const msg = "This invoice number already exists. Please enter a different invoice number.";
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
 
-    const amountPaid = Number(
-      formData.amountPaid || 0
-    );
+    if (
+      formData.subtotal === "" ||
+      formData.subtotal === null ||
+      !summary.isValidSubtotal
+    ) {
+      const msg = "Please enter a valid non-negative invoice amount (subtotal).";
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (formData.invoiceType === "GST") {
+      const rates =
+        formData.taxMode === "INTER_STATE"
+          ? [formData.igstPercentage]
+          : [formData.cgstPercentage, formData.sgstPercentage];
+      for (const r of rates) {
+        const parsedRate = Number(r);
+        if (r === "" || !Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
+          const msg = "Tax percentages must be valid numbers between 0 and 100.";
+          setSubmitError(msg);
+          toast.error(msg);
+          return;
+        }
+      }
+    }
+
+    if (!summary.isValidPaid) {
+      const msg = "Amount paid must be a valid non-negative number.";
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (recordedHistorySum > 0 && summary.safePaid + 0.001 < recordedHistorySum) {
+      const msg = `Amount paid (₹${summary.safePaid.toLocaleString("en-IN")}) cannot be less than recorded payment history total (₹${recordedHistorySum.toLocaleString("en-IN")}).`;
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (summary.totalAmount + 0.001 < summary.safePaid) {
+      const msg = `New invoice total (₹${summary.totalAmount.toLocaleString("en-IN")}) cannot be less than the amount already collected (₹${summary.safePaid.toLocaleString("en-IN")}). Please record a refund or credit adjustment before reducing the invoice amount.`;
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
 
     const isNonGst = formData.invoiceType === "NON_GST";
     const invoiceData = {
       ...formData,
       invoiceNumber: trimmedInvoiceNumber,
-      amountPaid,
-      balanceAmount:
-        Number(invoice.totalAmount || 0) -
-        amountPaid,
+      subtotal: summary.safeSubtotal,
+      amountPaid: summary.safePaid,
       ...(isNonGst
         ? { cgstPercentage: 0, sgstPercentage: 0, igstPercentage: 0 }
         : formData.taxMode === "INTER_STATE"
@@ -132,8 +382,12 @@ function EditInvoiceModal({
     if (!invoiceData.paymentMethod) {
       delete invoiceData.paymentMethod;
     }
+    if (!invoiceData.revisionReason?.trim()) {
+      delete invoiceData.revisionReason;
+    }
 
     try {
+      setIsSubmitting(true);
       const result = await dispatch(
         updateInvoice({
           id: invoice._id,
@@ -142,24 +396,26 @@ function EditInvoiceModal({
       );
 
       if (updateInvoice.fulfilled.match(result)) {
-        onUpdated?.();
+        onUpdated?.(result.payload?.invoice);
         onClose();
         toast.success("Invoice updated successfully.");
       } else {
-        toast.error(
-          getErrorMessage(
-            result.payload || result.error,
-            "Failed to update invoice. Please try again."
-          )
+        const msg = getErrorMessage(
+          result.payload || result.error,
+          "Failed to update invoice. Please try again."
         );
+        setSubmitError(msg);
+        toast.error(msg);
       }
     } catch (error) {
-      toast.error(
-        getErrorMessage(
-          error,
-          "Failed to update invoice. Please try again."
-        )
+      const msg = getErrorMessage(
+        error,
+        "Failed to update invoice. Please try again."
       );
+      setSubmitError(msg);
+      toast.error(msg);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -187,7 +443,14 @@ function EditInvoiceModal({
           onSubmit={handleSubmit}
           className="space-y-6"
         >
-          <div className="grid md:grid-cols-2 gap-4">
+          {invoice?.isPackageInvoice && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-xl px-4 py-3 text-xs text-indigo-800">
+              <strong>Package Invoice ({invoice.packageSnapshot?.packageReference || "Consolidated"}):</strong>{" "}
+              Modifying the invoice amount updates this invoice&apos;s subtotal, taxes, and balance while keeping the linked package and customer records unchanged.
+            </div>
+          )}
+
+          <div className="grid md:grid-cols-3 gap-4">
             <div>
               <label className="block mb-1 font-medium">Invoice Number</label>
               <input
@@ -205,6 +468,23 @@ function EditInvoiceModal({
                 <option value="GST">GST Invoice</option>
                 <option value="NON_GST">Without GST</option>
               </select>
+            </div>
+            <div>
+              <label className="block mb-1 font-medium">
+                {formData.invoiceType === "GST"
+                  ? "Taxable Amount / Subtotal (₹)"
+                  : "Invoice Amount (₹)"}
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                name="subtotal"
+                value={formData.subtotal}
+                onChange={handleChange}
+                required
+                className="w-full border rounded-lg p-2 font-semibold text-slate-900"
+              />
             </div>
           </div>
           <div className="grid md:grid-cols-3 gap-4">
@@ -510,11 +790,18 @@ function EditInvoiceModal({
 
               <input
                 type="number"
+                min="0"
+                step="0.01"
                 name="amountPaid"
                 value={formData.amountPaid}
                 onChange={handleChange}
                 className="w-full border rounded-lg p-2"
               />
+              {recordedHistorySum > 0 && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Recorded payment history: ₹{recordedHistorySum.toLocaleString("en-IN")}
+                </p>
+              )}
             </div>
 
             <div>
@@ -612,20 +899,86 @@ function EditInvoiceModal({
             />
           </div>
 
+          {/* Live Calculated Totals Summary */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-sm">
+            <div className="flex justify-between text-slate-600">
+              <span>{formData.invoiceType === "GST" ? "Taxable Subtotal" : "Invoice Amount"}</span>
+              <span className="font-semibold text-slate-900">
+                ₹{summary.safeSubtotal.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+            {formData.invoiceType === "GST" && (
+              <>
+                {formData.taxMode === "INTER_STATE" ? (
+                  <div className="flex justify-between text-slate-600">
+                    <span>IGST ({Number(formData.igstPercentage || 0)}%)</span>
+                    <span>₹{summary.igstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex justify-between text-slate-600">
+                      <span>CGST ({Number(formData.cgstPercentage || 0)}%)</span>
+                      <span>₹{summary.cgstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>SGST ({Number(formData.sgstPercentage || 0)}%)</span>
+                      <span>₹{summary.sgstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    </div>
+                  </>
+                )}
+                <div className="flex justify-between text-slate-700 font-medium">
+                  <span>Total Tax</span>
+                  <span>₹{summary.totalTax.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+              </>
+            )}
+            <hr className="border-slate-200" />
+            <div className="flex justify-between font-bold text-base text-slate-900">
+              <span>Grand Total</span>
+              <span>₹{summary.totalAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+            </div>
+            <div className="flex justify-between text-slate-600">
+              <span>Amount Paid</span>
+              <span className="text-emerald-700 font-medium">
+                ₹{summary.safePaid.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+            <div className="flex justify-between font-semibold">
+              <span className="text-slate-700">Outstanding Balance</span>
+              <span className={summary.balanceAmount < 0 ? "text-red-600" : "text-slate-900"}>
+                ₹{summary.balanceAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+
+            {summary.isValidSubtotal && summary.totalAmount + 0.001 < summary.safePaid && (
+              <div className="mt-2 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                New invoice total cannot be lower than the amount already collected (₹{summary.safePaid.toLocaleString("en-IN")}). Please record a refund or credit adjustment first.
+              </div>
+            )}
+          </div>
+
+          {submitError && (
+            <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">
+              {submitError}
+            </div>
+          )}
+
           <div className="flex justify-end gap-3 pt-4">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 border rounded-lg"
+              disabled={isSubmitting}
+              className="px-4 py-2 border rounded-lg disabled:opacity-50 cursor-pointer"
             >
               Cancel
             </button>
 
             <button
               type="submit"
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg"
+              disabled={isSubmitting}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
             >
-              Save Changes
+              {isSubmitting ? "Saving..." : "Save Changes"}
             </button>
           </div>
         </form>
