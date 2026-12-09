@@ -12,6 +12,7 @@ import {
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { normalizeBillingPeriod } from "../utils/docGenerator.js";
 import { numberToWords } from "./invoiceController.js";
+import { parsePaymentBasis } from "../utils/paymentBasisHelper.js";
 
 const VALID_PACKAGE_STATUSES = [
   "Draft",
@@ -27,17 +28,22 @@ const buildHttpError = (statusCode, message) => {
   return err;
 };
 
-const isTxnUnsupportedError = (err) => {
+export const isTxnUnsupportedError = (err) => {
   if (!err) return false;
-  if (err.code === 20) return true;
-  return /Transaction numbers are only allowed|replica set/i.test(
-    String(err.message || "")
-  );
+  const candidates = [err, err.originalError, err.cause].filter(Boolean);
+  return candidates.some((e) => {
+    if (e.code === 20 || e.codeName === "IllegalOperation") return true;
+    const msg = String(e.message || e.errmsg || "");
+    return /Transaction numbers are only allowed|replica set|does not support transactions|multi-document transactions|Sessions are not supported|does not support retryable writes/i.test(
+      msg,
+    );
+  });
 };
 
 /**
  * Executes a callback inside a MongoDB transaction if the connected cluster supports
- * transactions; automatically falls back to non-transactional execution on standalone nodes.
+ * transactions; automatically falls back to non-transactional execution on deployments
+ * without transaction/retryable-write support.
  */
 const runWithOptionalTransaction = async (fn) => {
   let session = null;
@@ -97,6 +103,11 @@ const validateServiceEntries = (services) => {
     if (!item.serviceDate) {
       return `Service #${i + 1}: Initial service date is required`;
     }
+    const parsedServiceDate = new Date(item.serviceDate);
+    if (Number.isNaN(parsedServiceDate.getTime())) {
+      return `Service #${i + 1}: Initial service date is invalid`;
+    }
+    let parsedAmount = null;
     if (
       item.amount !== undefined &&
       item.amount !== null &&
@@ -106,6 +117,20 @@ const validateServiceEntries = (services) => {
       if (!Number.isFinite(parsed) || parsed < 0) {
         return `Service #${i + 1}: Service amount must be a valid non-negative number`;
       }
+      parsedAmount = parsed;
+    }
+    if (item.paidAmount !== undefined && item.paidAmount !== null && item.paidAmount !== "") {
+      const parsedPaid = Number(item.paidAmount);
+      if (!Number.isFinite(parsedPaid) || parsedPaid < 0) {
+        return `Service #${i + 1}: Paid amount must be a valid non-negative number`;
+      }
+      if (parsedAmount !== null && parsedPaid > parsedAmount) {
+        return `Service #${i + 1}: Paid amount cannot exceed service amount`;
+      }
+    }
+    const basisCheck = parsePaymentBasis(item.paymentBasis);
+    if (!basisCheck.valid) {
+      return `Service #${i + 1}: ${basisCheck.error}`;
     }
   }
   return null;
@@ -284,6 +309,7 @@ export const createPackage = async (req, res) => {
     const createdPkg = await runWithOptionalTransaction(async (session) => {
       const packageId = new mongoose.Types.ObjectId();
       const createdServiceIds = [];
+      let pkgSaved = false;
 
       try {
         const maxRetries = 3;
@@ -345,6 +371,7 @@ export const createPackage = async (req, res) => {
             });
 
             await pkgDoc.save(session ? { session } : {});
+            pkgSaved = true;
             return pkgDoc;
           } catch (saveErr) {
             if (saveErr.code === 11000 && attempt < maxRetries) {
@@ -354,11 +381,21 @@ export const createPackage = async (req, res) => {
           }
         }
       } catch (innerErr) {
-        // Manual compensating rollback if running outside a transaction (e.g. standalone MongoDB)
-        if (!session && createdServiceIds.length > 0) {
-          await Service.deleteMany({ _id: { $in: createdServiceIds } }).catch(
-            () => {},
-          );
+        // Manual compensating rollback if running outside a transaction (e.g. non-transactional deployment)
+        if (!session) {
+          if (pkgSaved && typeof Package.deleteOne === "function") {
+            await Package.deleteOne({ _id: packageId }).catch((rollbackErr) => {
+              console.error("[createPackage rollback] Failed to delete incomplete package:", rollbackErr.message);
+            });
+          }
+          if (createdServiceIds.length > 0) {
+            await Service.deleteMany({
+              _id: { $in: createdServiceIds },
+              packageId,
+            }).catch((rollbackErr) => {
+              console.error("[createPackage rollback] Failed to delete orphaned services:", rollbackErr.message);
+            });
+          }
         }
         throw innerErr;
       }
@@ -795,7 +832,12 @@ export const addServicesToPackage = async (req, res) => {
         );
       } catch (err) {
         if (!session && createdIds.length > 0) {
-          await Service.deleteMany({ _id: { $in: createdIds } }).catch(() => {});
+          await Service.deleteMany({
+            _id: { $in: createdIds },
+            packageId: pkg._id,
+          }).catch((rollbackErr) => {
+            console.error("[addServicesToPackage rollback] Failed to delete orphaned services:", rollbackErr.message);
+          });
         }
         throw err;
       }

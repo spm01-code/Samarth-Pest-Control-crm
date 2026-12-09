@@ -335,8 +335,28 @@ const invoiceSchema = new mongoose.Schema(
     },
 
     // =====================
-    // Audit
+    // Audit & Revision Trail
     // =====================
+
+    revisionHistory: [
+      {
+        revisedAt: { type: Date, default: Date.now },
+        revisedBy: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Admin",
+          default: null,
+        },
+        reason: { type: String, trim: true, default: "" },
+        previousSubtotal: { type: Number },
+        newSubtotal: { type: Number },
+        previousTotalTax: { type: Number },
+        newTotalTax: { type: Number },
+        previousTotalAmount: { type: Number },
+        newTotalAmount: { type: Number },
+        previousInvoiceType: { type: String, trim: true },
+        newInvoiceType: { type: String, trim: true },
+      },
+    ],
 
     generatedBy: {
       type: mongoose.Schema.Types.ObjectId,

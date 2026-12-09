@@ -11,6 +11,10 @@ import {
   ACTIVE_INVOICE_FILTER,
   findActiveInvoiceByNormalizedNumber,
 } from "../utils/invoiceNumberHelper.js";
+import logAuditEvent from "../utils/auditLogger.js";
+
+const roundCurrency = (val) =>
+  Math.round((Number(val || 0) + Number.EPSILON) * 100) / 100;
 
 export const numberToWords = (amount) => {
   const ones = [
@@ -460,9 +464,44 @@ export const getInvoiceById = async (req, res) => {
 
 export const updateInvoice = async (req, res) => {
   try {
+    const existingInvoice = await Invoice.findOne({
+      _id: req.params.id,
+      ...ACTIVE_INVOICE_FILTER,
+    });
+
+    if (!existingInvoice) {
+      return res.status(404).json({
+        success: false,
+        message: "Invoice not found",
+      });
+    }
+
     const updateData = { ...req.body };
 
-    // Validate invoice number uniqueness if updated
+    // Protect immutable relational, audit, and system fields from accidental overwrites
+    const protectedFields = [
+      "_id",
+      "customer",
+      "customerSnapshot",
+      "services",
+      "customServices",
+      "packageId",
+      "isPackageInvoice",
+      "packageSnapshot",
+      "generatedBy",
+      "importMeta",
+      "paymentHistory",
+      "revisionHistory",
+      "isDeleted",
+      "createdAt",
+      "updatedAt",
+      "revisionReason",
+    ];
+    for (const field of protectedFields) {
+      delete updateData[field];
+    }
+
+    // Validate invoice number uniqueness only if explicitly changed
     if (updateData.invoiceNumber !== undefined) {
       const trimmedNumber = String(updateData.invoiceNumber).trim();
       if (!trimmedNumber) {
@@ -471,18 +510,31 @@ export const updateInvoice = async (req, res) => {
           message: "Invoice number cannot be empty.",
         });
       }
-      updateData.invoiceNumber = trimmedNumber;
 
-      const duplicateInvoice = await findActiveInvoiceByNormalizedNumber(
-        Invoice,
-        trimmedNumber,
-        req.params.id
-      );
-      if (duplicateInvoice) {
+      if (trimmedNumber !== existingInvoice.invoiceNumber) {
+        updateData.invoiceNumber = trimmedNumber;
+        const duplicateInvoice = await findActiveInvoiceByNormalizedNumber(
+          Invoice,
+          trimmedNumber,
+          req.params.id,
+        );
+        if (duplicateInvoice) {
+          return res.status(400).json({
+            success: false,
+            message:
+              "This invoice number already exists. Please enter a different invoice number.",
+          });
+        }
+      } else {
+        delete updateData.invoiceNumber;
+      }
+    }
+
+    if (updateData.invoiceType !== undefined) {
+      if (!["GST", "NON_GST"].includes(updateData.invoiceType)) {
         return res.status(400).json({
           success: false,
-          message:
-            "This invoice number already exists. Please enter a different invoice number.",
+          message: "Invoice type must be GST or NON_GST",
         });
       }
     }
@@ -494,7 +546,7 @@ export const updateInvoice = async (req, res) => {
     if (updateData.billingPeriod !== undefined) {
       updateData.billingPeriod = normalizeBillingPeriod(
         updateData.billingPeriod,
-        updateData.invoiceDate
+        updateData.invoiceDate || existingInvoice.invoiceDate,
       );
     }
 
@@ -505,24 +557,100 @@ export const updateInvoice = async (req, res) => {
       delete updateData.paymentMethod;
     }
 
-    const isNonGstInvoice = updateData.invoiceType === "NON_GST";
-    const hasUpdatedTaxRates = [
-      "cgstPercentage",
-      "sgstPercentage",
-      "igstPercentage",
-    ].some((field) => Object.hasOwn(updateData, field));
-
-    if (isNonGstInvoice || hasUpdatedTaxRates) {
-      const existingInvoice = await Invoice.findOne({
-        _id: req.params.id,
-        ...ACTIVE_INVOICE_FILTER,
-      });
-      if (!existingInvoice) {
-        return res
-          .status(404)
-          .json({ success: false, message: "Invoice not found" });
+    const hasSubtotalUpdate = Object.hasOwn(req.body, "subtotal");
+    if (hasSubtotalUpdate) {
+      const rawSubtotal = req.body.subtotal;
+      if (
+        rawSubtotal === null ||
+        rawSubtotal === "" ||
+        typeof rawSubtotal === "boolean"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invoice amount (subtotal) must be a valid non-negative number.",
+        });
       }
+      const parsedSubtotal = Number(rawSubtotal);
+      if (!Number.isFinite(parsedSubtotal) || parsedSubtotal < 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Invoice amount (subtotal) must be a valid non-negative number.",
+        });
+      }
+      updateData.subtotal = roundCurrency(parsedSubtotal);
+    }
 
+    const taxRateFields = ["cgstPercentage", "sgstPercentage", "igstPercentage"];
+    for (const rateField of taxRateFields) {
+      if (Object.hasOwn(req.body, rateField)) {
+        const rawRate = req.body[rateField];
+        if (rawRate === null || rawRate === "" || typeof rawRate === "boolean") {
+          return res.status(400).json({
+            success: false,
+            message: `${rateField} must be a valid non-negative percentage.`,
+          });
+        }
+        const parsedRate = Number(rawRate);
+        if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 100) {
+          return res.status(400).json({
+            success: false,
+            message: `${rateField} must be between 0 and 100.`,
+          });
+        }
+      }
+    }
+
+    const hasAmountPaidUpdate = Object.hasOwn(req.body, "amountPaid");
+    if (hasAmountPaidUpdate) {
+      const rawPaid = req.body.amountPaid;
+      if (rawPaid === null || rawPaid === "" || typeof rawPaid === "boolean") {
+        return res.status(400).json({
+          success: false,
+          message: "Amount paid must be a valid non-negative number.",
+        });
+      }
+      const parsedPaid = Number(rawPaid);
+      if (!Number.isFinite(parsedPaid) || parsedPaid < 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Amount paid must be a valid non-negative number.",
+        });
+      }
+      updateData.amountPaid = roundCurrency(parsedPaid);
+    }
+
+    const effectiveStatus = updateData.status ?? existingInvoice.status;
+    const effectiveInvoiceType = updateData.invoiceType ?? existingInvoice.invoiceType;
+    const effectiveSubtotal = hasSubtotalUpdate
+      ? updateData.subtotal
+      : roundCurrency(existingInvoice.subtotal ?? existingInvoice.totalAmount ?? 0);
+    const hasUpdatedTaxRates = taxRateFields.some((field) =>
+      Object.hasOwn(req.body, field),
+    );
+    const isNonGstInvoice = effectiveInvoiceType === "NON_GST";
+
+    if (
+      existingInvoice.status === "Cancelled" &&
+      effectiveStatus === "Cancelled" &&
+      (hasSubtotalUpdate || hasUpdatedTaxRates || Object.hasOwn(req.body, "invoiceType"))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot modify amounts or tax on a cancelled invoice.",
+      });
+    }
+
+    const shouldRecalculateTotals =
+      hasSubtotalUpdate ||
+      hasUpdatedTaxRates ||
+      Object.hasOwn(req.body, "invoiceType") ||
+      hasAmountPaidUpdate ||
+      Object.hasOwn(req.body, "totalAmount");
+
+    let calculatedTotalTax = roundCurrency(existingInvoice.totalTax ?? 0);
+    let calculatedTotalAmount = roundCurrency(existingInvoice.totalAmount ?? 0);
+
+    if (shouldRecalculateTotals) {
       if (isNonGstInvoice) {
         updateData.gstNumber = "";
         updateData.hsnCode = "";
@@ -535,18 +663,26 @@ export const updateInvoice = async (req, res) => {
           igstPercentage: 0,
           igstAmount: 0,
         };
-        updateData.totalTax = 0;
-        updateData.totalAmount = existingInvoice.subtotal;
+        calculatedTotalTax = 0;
+        calculatedTotalAmount = roundCurrency(effectiveSubtotal);
       } else {
-        const rate = (field) => {
-          const value = Number(
-            updateData[field] ?? existingInvoice.tax?.[field] ?? 0,
-          );
-          return Number.isFinite(value) && value >= 0 ? value : 0;
+        const resolveEffectiveRate = (pctField, amtField) => {
+          if (Object.hasOwn(req.body, pctField)) {
+            return Number(req.body[pctField]);
+          }
+          const storedPct = Number(existingInvoice.tax?.[pctField] || 0);
+          if (storedPct > 0) return storedPct;
+          const storedAmt = Number(existingInvoice.tax?.[amtField] || 0);
+          const storedSub = Number(existingInvoice.subtotal || 0);
+          if (storedAmt > 0 && storedSub > 0) {
+            return roundCurrency((storedAmt / storedSub) * 100);
+          }
+          return 0;
         };
-        let cgstPercentage = rate("cgstPercentage");
-        let sgstPercentage = rate("sgstPercentage");
-        let igstPercentage = rate("igstPercentage");
+
+        let cgstPercentage = resolveEffectiveRate("cgstPercentage", "cgstAmount");
+        let sgstPercentage = resolveEffectiveRate("sgstPercentage", "sgstAmount");
+        let igstPercentage = resolveEffectiveRate("igstPercentage", "igstAmount");
 
         // Mutually exclusive: if IGST > 0, CGST/SGST = 0; if CGST/SGST > 0, IGST = 0
         if (igstPercentage > 0) {
@@ -556,9 +692,9 @@ export const updateInvoice = async (req, res) => {
           igstPercentage = 0;
         }
 
-        const cgstAmount = (existingInvoice.subtotal * cgstPercentage) / 100;
-        const sgstAmount = (existingInvoice.subtotal * sgstPercentage) / 100;
-        const igstAmount = (existingInvoice.subtotal * igstPercentage) / 100;
+        const cgstAmount = roundCurrency((effectiveSubtotal * cgstPercentage) / 100);
+        const sgstAmount = roundCurrency((effectiveSubtotal * sgstPercentage) / 100);
+        const igstAmount = roundCurrency((effectiveSubtotal * igstPercentage) / 100);
 
         updateData.tax = {
           cgstPercentage,
@@ -568,27 +704,129 @@ export const updateInvoice = async (req, res) => {
           igstPercentage,
           igstAmount,
         };
-        updateData.totalTax = cgstAmount + sgstAmount + igstAmount;
-        updateData.totalAmount = existingInvoice.subtotal + updateData.totalTax;
+        calculatedTotalTax = roundCurrency(cgstAmount + sgstAmount + igstAmount);
+        calculatedTotalAmount = roundCurrency(effectiveSubtotal + calculatedTotalTax);
       }
 
-      updateData.balanceAmount = Math.max(
-        0,
-        updateData.totalAmount -
-          Number(updateData.amountPaid ?? existingInvoice.amountPaid ?? 0),
+      updateData.subtotal = effectiveSubtotal;
+      updateData.totalTax = calculatedTotalTax;
+      updateData.totalAmount = calculatedTotalAmount;
+
+      const effectiveAmountPaid = hasAmountPaidUpdate
+        ? updateData.amountPaid
+        : roundCurrency(existingInvoice.amountPaid ?? 0);
+
+      const recordedHistorySum = roundCurrency(
+        (existingInvoice.paymentHistory || []).reduce(
+          (sum, entry) => sum + Number(entry?.receivedAmount || 0),
+          0,
+        ),
       );
-      delete updateData.cgstPercentage;
-      delete updateData.sgstPercentage;
-      delete updateData.igstPercentage;
+      if (recordedHistorySum > 0 && effectiveAmountPaid + 0.001 < recordedHistorySum) {
+        return res.status(400).json({
+          success: false,
+          message: `Amount paid (₹${effectiveAmountPaid.toLocaleString("en-IN")}) cannot be less than recorded payment history total (₹${recordedHistorySum.toLocaleString("en-IN")}).`,
+        });
+      }
+
+      if (calculatedTotalAmount + 0.001 < effectiveAmountPaid) {
+        return res.status(400).json({
+          success: false,
+          message: `New invoice total (₹${calculatedTotalAmount.toLocaleString("en-IN")}) cannot be less than the amount already collected (₹${effectiveAmountPaid.toLocaleString("en-IN")}). Please record a refund or credit adjustment before reducing the invoice amount below collected payments.`,
+        });
+      }
+
+      const newBalanceAmount = roundCurrency(
+        Math.max(0, calculatedTotalAmount - effectiveAmountPaid),
+      );
+      updateData.balanceAmount = newBalanceAmount;
+
+      const requestedPaymentStatus =
+        updateData.paymentStatus ?? existingInvoice.paymentStatus;
+      if (requestedPaymentStatus !== "Cancelled") {
+        if (
+          newBalanceAmount === 0 &&
+          calculatedTotalAmount > 0 &&
+          effectiveAmountPaid >= calculatedTotalAmount
+        ) {
+          updateData.paymentStatus = "Paid";
+        } else if (requestedPaymentStatus === "Paid" && newBalanceAmount > 0) {
+          updateData.paymentStatus =
+            effectiveAmountPaid > 0 ? "Partially Paid" : "Pending";
+        } else if (
+          (hasSubtotalUpdate ||
+            hasUpdatedTaxRates ||
+            Object.hasOwn(req.body, "invoiceType") ||
+            hasAmountPaidUpdate) &&
+          requestedPaymentStatus !== "Overdue"
+        ) {
+          updateData.paymentStatus =
+            effectiveAmountPaid > 0 ? "Partially Paid" : "Pending";
+        }
+      }
+
+      // Keep amountInWords consistent when totalAmount changes unless explicitly customized
+      const prevTotal = roundCurrency(existingInvoice.totalAmount ?? 0);
+      const prevAutoWords = `Rupees ${numberToWords(prevTotal)} Only`;
+      const nextAutoWords = `Rupees ${numberToWords(calculatedTotalAmount)} Only`;
+      const incomingWords =
+        updateData.amountInWords !== undefined
+          ? String(updateData.amountInWords).trim()
+          : undefined;
+      const existingWords = String(existingInvoice.amountInWords || "").trim();
+
+      if (calculatedTotalAmount !== prevTotal) {
+        const isUnmodifiedWords =
+          incomingWords === undefined ||
+          incomingWords === "" ||
+          incomingWords.toLowerCase() === existingWords.toLowerCase() ||
+          incomingWords.toLowerCase() === prevAutoWords.toLowerCase();
+        if (isUnmodifiedWords) {
+          updateData.amountInWords = nextAutoWords;
+        }
+      } else if (incomingWords === "") {
+        updateData.amountInWords = nextAutoWords;
+      }
+    }
+
+    delete updateData.cgstPercentage;
+    delete updateData.sgstPercentage;
+    delete updateData.igstPercentage;
+
+    const amountOrTaxChanged =
+      roundCurrency(existingInvoice.subtotal ?? 0) !== effectiveSubtotal ||
+      roundCurrency(existingInvoice.totalTax ?? 0) !== calculatedTotalTax ||
+      roundCurrency(existingInvoice.totalAmount ?? 0) !== calculatedTotalAmount ||
+      existingInvoice.invoiceType !== effectiveInvoiceType;
+
+    const updateQuery = { $set: updateData };
+    if (amountOrTaxChanged) {
+      updateQuery.$push = {
+        revisionHistory: {
+          revisedAt: new Date(),
+          revisedBy: req.admin?._id || req.user?._id || null,
+          reason: String(
+            req.body.revisionReason || "Invoice amount or tax updated",
+          ).trim(),
+          previousSubtotal: existingInvoice.subtotal,
+          newSubtotal: effectiveSubtotal,
+          previousTotalTax: existingInvoice.totalTax,
+          newTotalTax: calculatedTotalTax,
+          previousTotalAmount: existingInvoice.totalAmount,
+          newTotalAmount: calculatedTotalAmount,
+          previousInvoiceType: existingInvoice.invoiceType,
+          newInvoiceType: effectiveInvoiceType,
+        },
+      };
     }
 
     const invoice = await Invoice.findOneAndUpdate(
       { _id: req.params.id, ...ACTIVE_INVOICE_FILTER },
-      updateData,
+      updateQuery,
       {
         returnDocument: "after",
         runValidators: true,
-      }
+      },
     )
       .populate("customer")
       .populate("services");
@@ -599,6 +837,26 @@ export const updateInvoice = async (req, res) => {
         message: "Invoice not found",
       });
     }
+
+    logAuditEvent({
+      req,
+      action: amountOrTaxChanged ? "INVOICE_AMOUNT_AMENDED" : "INVOICE_UPDATED",
+      module: "Invoices",
+      targetId: String(invoice._id),
+      details: {
+        invoiceNumber: invoice.invoiceNumber,
+        isPackageInvoice: Boolean(invoice.isPackageInvoice),
+        previousSubtotal: existingInvoice.subtotal,
+        newSubtotal: invoice.subtotal,
+        previousTotalTax: existingInvoice.totalTax,
+        newTotalTax: invoice.totalTax,
+        previousTotalAmount: existingInvoice.totalAmount,
+        newTotalAmount: invoice.totalAmount,
+        previousBalanceAmount: existingInvoice.balanceAmount,
+        newBalanceAmount: invoice.balanceAmount,
+      },
+      status: "SUCCESS",
+    });
 
     res.status(200).json({
       success: true,

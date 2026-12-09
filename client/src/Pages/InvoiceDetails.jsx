@@ -596,6 +596,50 @@ function InvoiceDetails() {
         </div>
       )}
 
+      {Array.isArray(invoice.revisionHistory) && invoice.revisionHistory.length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm p-6 mt-6">
+          <h2 className="text-xl font-semibold mb-4">Amount &amp; Tax Revision History</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-slate-600">
+                  <th className="text-left py-2.5">Date</th>
+                  <th className="text-left py-2.5">Previous Subtotal</th>
+                  <th className="text-left py-2.5">New Subtotal</th>
+                  <th className="text-left py-2.5">Previous Total</th>
+                  <th className="text-left py-2.5">New Total</th>
+                  <th className="text-left py-2.5">Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {invoice.revisionHistory.map((rev, idx) => (
+                  <tr key={rev._id || idx} className="border-b last:border-b-0">
+                    <td className="py-2.5 whitespace-nowrap">
+                      {formatTimestamp(rev.revisedAt, "-", true)}
+                    </td>
+                    <td className="py-2.5">
+                      ₹{Number(rev.previousSubtotal ?? 0).toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5 font-medium">
+                      ₹{Number(rev.newSubtotal ?? 0).toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5">
+                      ₹{Number(rev.previousTotalAmount ?? 0).toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5 font-semibold text-blue-700">
+                      ₹{Number(rev.newTotalAmount ?? 0).toLocaleString("en-IN")}
+                    </td>
+                    <td className="py-2.5 text-slate-600">
+                      {rev.reason || "Invoice amount or tax updated"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {showEditModal && (
         <EditInvoiceModal
           isOpen={showEditModal}
