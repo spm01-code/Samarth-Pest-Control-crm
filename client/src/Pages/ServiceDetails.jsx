@@ -533,8 +533,13 @@ function ServiceDetails() {
         <div className="bg-white rounded-2xl p-5 shadow-sm">
           <p className="text-gray-500 text-sm">Frequency</p>
           <h3 className="text-lg font-semibold mt-2 capitalize">
-            {service.frequency}
+            {isOneTime ? "One Time Job" : service.frequency}
           </h3>
+          {isOneTime && service.customFrequencyLabel && (
+            <p className="text-xs text-amber-800 mt-1">
+              Document: {service.customFrequencyLabel}
+            </p>
+          )}
         </div>
 
         <div className="bg-white rounded-2xl p-5 shadow-sm">
@@ -991,8 +996,21 @@ function ServiceDetails() {
 
           <div>
             <p className="text-sm text-gray-500">Frequency</p>
-            <p className="font-medium capitalize">{service.frequency}</p>
+            <p className="font-medium capitalize">
+              {isOneTime ? "One Time Job" : service.frequency}
+            </p>
           </div>
+
+          {isOneTime && (
+            <div>
+              <p className="text-sm text-gray-500">
+                Custom Service Frequency (For Document)
+              </p>
+              <p className="font-medium">
+                {service.customFrequencyLabel || "One Time Job (Default)"}
+              </p>
+            </div>
+          )}
 
           <div>
             <p className="text-sm text-gray-500">Amount</p>

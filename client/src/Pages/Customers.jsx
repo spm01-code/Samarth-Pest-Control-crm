@@ -6,6 +6,7 @@ import CreateCustomerModal from "../Components/CreateCustomerModel";
 import { FaPlus } from "react-icons/fa";
 import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
+import SortOrderSelect from "../Components/SortOrderSelect";
 import usePermission from "../hooks/usePermission";
 import useBulkSelection from "../hooks/useBulkSelection";
 import {
@@ -20,7 +21,7 @@ function Customers() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
-  const { customers, loading } = useSelector((state) => state.customer);
+  const { customers, loading, sortOrder = "newest" } = useSelector((state) => state.customer);
   const error = useSelector((state) => state.customer.error);
 
   const [search, setSearch] = useState("");
@@ -177,15 +178,25 @@ function Customers() {
         })}
       </div>
 
-      {/* Search & Bulk Actions */}
+      {/* Search, Sort & Bulk Actions */}
       <div className="bg-white rounded-xl shadow-sm p-4 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <input
-          type="text"
-          placeholder="Search by name, phone, alternate phone, or company..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full max-w-md px-3 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600"
-        />
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+          <input
+            type="text"
+            placeholder="Search by name, phone, alternate phone, or company..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full max-w-md px-3 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600"
+          />
+          <SortOrderSelect
+            id="customers-sort-order"
+            value={sortOrder}
+            onChange={(nextOrder) => {
+              if (nextOrder === sortOrder) return;
+              dispatch(fetchCustomers(nextOrder));
+            }}
+          />
+        </div>
         {isAdmin && (
           <BulkSelectControls
             selectionMode={selectionMode}

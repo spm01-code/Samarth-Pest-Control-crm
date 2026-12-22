@@ -14,12 +14,21 @@ import {
 } from "../API/serviceAPI";
 import withFreshToken from "../utils/withFreshToken";
 
+const normalizeSortArg = (arg, fallback = "newest") => {
+  const raw = typeof arg === "string" ? arg : arg?.sortOrder;
+  if (raw === "oldest" || raw === "newest") return raw;
+  return fallback === "oldest" ? "oldest" : "newest";
+};
+
 // Get All Services
 export const fetchServices = createAsyncThunk(
   "services/fetchServices",
-  async (_, thunkAPI) => {
+  async (arg, thunkAPI) => {
     try {
-      return await withFreshToken(thunkAPI, fetchServicesAPI);
+      const sortOrder = normalizeSortArg(arg, thunkAPI.getState().services?.sortOrder);
+      return await withFreshToken(thunkAPI, (token) =>
+        fetchServicesAPI(token, sortOrder),
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -156,6 +165,8 @@ const serviceSlice = createSlice({
   initialState: {
     services: [],
     service: null,
+    sortOrder: "newest",
+    activeListRequestId: null,
     loading: false,
     serviceLoading: false,
     error: null,
@@ -167,11 +178,16 @@ const serviceSlice = createSlice({
     builder
 
       // Fetch All
-      .addCase(fetchServices.pending, (state) => {
+      .addCase(fetchServices.pending, (state, action) => {
         state.loading = true;
         state.error = null;
+        state.activeListRequestId = action.meta.requestId;
+        state.sortOrder = normalizeSortArg(action.meta.arg, state.sortOrder);
       })
       .addCase(fetchServices.fulfilled, (state, action) => {
+        if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+          return;
+        }
         state.loading = false;
         state.services = Array.isArray(action.payload)
           ? action.payload
@@ -179,6 +195,9 @@ const serviceSlice = createSlice({
         state.error = null;
       })
       .addCase(fetchServices.rejected, (state, action) => {
+        if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+          return;
+        }
         state.loading = false;
         state.services = [];
         state.error = action.payload;
@@ -202,7 +221,11 @@ const serviceSlice = createSlice({
 
       // Create
       .addCase(createService.fulfilled, (state, action) => {
-        state.services.push(action.payload.service);
+        if (state.sortOrder === "oldest") {
+          state.services.push(action.payload.service);
+        } else {
+          state.services.unshift(action.payload.service);
+        }
       })
 
       // Update

@@ -11,9 +11,17 @@ import {
 } from "../API/quotationAPI";
 import withFreshToken from "../utils/withFreshToken";
 
+const normalizeSortArg = (arg, fallback = "newest") => {
+  const raw = typeof arg === "string" ? arg : arg?.sortOrder;
+  if (raw === "oldest" || raw === "newest") return raw;
+  return fallback === "oldest" ? "oldest" : "newest";
+};
+
 const initialState = {
   quotations: [],
   quotation: null,
+  sortOrder: "newest",
+  activeListRequestId: null,
   loading: false,
   error: null,
 };
@@ -35,10 +43,11 @@ export const createQuotation = createAsyncThunk(
 // Fetch All Quotations
 export const fetchQuotations = createAsyncThunk(
   "quotation/fetchQuotations",
-  async (_, thunkAPI) => {
+  async (arg, thunkAPI) => {
     try {
+      const sortOrder = normalizeSortArg(arg, thunkAPI.getState().quotation?.sortOrder);
       return await withFreshToken(thunkAPI, (token) =>
-        fetchQuotationsAPI(token),
+        fetchQuotationsAPI(token, sortOrder),
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
@@ -133,7 +142,11 @@ const quotationSlice = createSlice({
       })
       .addCase(createQuotation.fulfilled, (state, action) => {
         state.loading = false;
-        state.quotations.unshift(action.payload.quotation);
+        if (state.sortOrder === "oldest") {
+          state.quotations.push(action.payload.quotation);
+        } else {
+          state.quotations.unshift(action.payload.quotation);
+        }
       })
       .addCase(createQuotation.rejected, (state, action) => {
         state.loading = false;
@@ -141,15 +154,23 @@ const quotationSlice = createSlice({
       })
 
       // Fetch All
-      .addCase(fetchQuotations.pending, (state) => {
+      .addCase(fetchQuotations.pending, (state, action) => {
         state.loading = true;
         state.error = null;
+        state.activeListRequestId = action.meta.requestId;
+        state.sortOrder = normalizeSortArg(action.meta.arg, state.sortOrder);
       })
       .addCase(fetchQuotations.fulfilled, (state, action) => {
+        if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+          return;
+        }
         state.loading = false;
         state.quotations = action.payload.quotations;
       })
       .addCase(fetchQuotations.rejected, (state, action) => {
+        if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+          return;
+        }
         state.loading = false;
         state.error = action.payload;
       })

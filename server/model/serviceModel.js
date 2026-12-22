@@ -162,6 +162,13 @@ const serviceSchema = new mongoose.Schema(
       trim: true,
     },
 
+    customFrequencyLabel: {
+      type: String,
+      trim: true,
+      maxlength: [100, "Custom Service Frequency cannot exceed 100 characters"],
+      default: "",
+    },
+
     frequencyType: {
       type: String,
       enum: ["calendar_frequency", "visit_count", "on_demand", "single"],

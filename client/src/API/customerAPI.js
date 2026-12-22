@@ -1,12 +1,13 @@
 import { BASE_URL } from "./apiConfig";
 
 // GET ALL CUSTOMERS
-export const getCustomers = async (token) => {
+export const getCustomers = async (token, sortOrder = "newest") => {
   if (!token) {
     throw new Error("Please login to view customers");
   }
 
-  const res = await fetch(`${BASE_URL}/customers`, {
+  const normalizedOrder = sortOrder === "oldest" ? "oldest" : "newest";
+  const res = await fetch(`${BASE_URL}/customers?sortOrder=${encodeURIComponent(normalizedOrder)}`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },

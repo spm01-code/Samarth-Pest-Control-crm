@@ -9,6 +9,7 @@ import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
 import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
+import SortOrderSelect from "../Components/SortOrderSelect";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
 import useBulkSelection from "../hooks/useBulkSelection";
@@ -31,7 +32,7 @@ function Quotations() {
   const [showBulkConfirm, setShowBulkConfirm] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
-  const { quotations, loading, error } = useSelector(
+  const { quotations, loading, error, sortOrder = "newest" } = useSelector(
     (state) => state.quotation,
   );
 
@@ -182,35 +183,43 @@ function Quotations() {
         </div>
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm p-4 mb-6 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-400 uppercase mr-1">Status:</span>
-            {["All", "Draft", "Sent", "Accepted", "Rejected"].map((status) => (
-              <button
-                key={status}
-                onClick={() => setStatusFilter(status)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-                  statusFilter === status
-                    ? "bg-blue-600 text-white"
-                    : "bg-slate-100 hover:bg-slate-200 text-slate-700"
-                }`}
-              >
-                {status} ({getStatusCount(status)})
-              </button>
-            ))}
-          </div>
-
+      <div className="bg-white rounded-xl shadow-sm p-4 mb-6 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <input
             type="text"
             placeholder="Search by Quotation No, Customer, Premises..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full md:w-80 px-4 py-2 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600 text-sm"
+            className="w-full sm:flex-1 sm:max-w-md px-4 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600 text-sm"
+          />
+          <SortOrderSelect
+            id="quotations-sort-order"
+            value={sortOrder}
+            onChange={(nextOrder) => {
+              if (nextOrder === sortOrder) return;
+              dispatch(fetchQuotations(nextOrder));
+            }}
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wide mr-1">Status:</span>
+          {["All", "Draft", "Sent", "Accepted", "Rejected"].map((status) => (
+            <button
+              key={status}
+              onClick={() => setStatusFilter(status)}
+              className={`whitespace-nowrap px-3.5 py-1.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                statusFilter === status
+                  ? "bg-blue-600 text-white shadow-xs"
+                  : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+              }`}
+            >
+              {status} ({getStatusCount(status)})
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-slate-400 uppercase mr-1">Type:</span>
             {[

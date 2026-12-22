@@ -13,13 +13,20 @@ import {
 } from "../API/employeesAPI";
 import withFreshToken from "../utils/withFreshToken";
 
+const normalizeSortArg = (arg, fallback = "newest") => {
+  const raw = typeof arg === "string" ? arg : arg?.sortOrder;
+  if (raw === "oldest" || raw === "newest") return raw;
+  return fallback === "oldest" ? "oldest" : "newest";
+};
+
 // FETCH ALL EMPLOYEES
 export const fetchEmployees = createAsyncThunk(
   "employee/fetchEmployees",
-  async (_, thunkAPI) => {
+  async (arg, thunkAPI) => {
     try {
+      const sortOrder = normalizeSortArg(arg, thunkAPI.getState().employee?.sortOrder);
       return await withFreshToken(thunkAPI, (token) =>
-        fetchEmployeesAPI(token)
+        fetchEmployeesAPI(token, sortOrder)
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
@@ -105,6 +112,8 @@ const employeeSlice = createSlice({
   initialState: {
     employees: [],
     employee: null,
+    sortOrder: "newest",
+    activeListRequestId: null,
     loading: false,
     error: null,
   },
@@ -115,13 +124,18 @@ const employeeSlice = createSlice({
     builder
 
       // FETCH ALL
-      .addCase(fetchEmployees.pending, (state) => {
+      .addCase(fetchEmployees.pending, (state, action) => {
         state.loading = true;
         state.error = null;
+        state.activeListRequestId = action.meta.requestId;
+        state.sortOrder = normalizeSortArg(action.meta.arg, state.sortOrder);
       })
       .addCase(
         fetchEmployees.fulfilled,
         (state, action) => {
+          if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+            return;
+          }
           state.loading = false;
           state.employees = action.payload;
         }
@@ -129,6 +143,9 @@ const employeeSlice = createSlice({
       .addCase(
         fetchEmployees.rejected,
         (state, action) => {
+          if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+            return;
+          }
           state.loading = false;
           state.error = action.payload;
         }
@@ -158,9 +175,11 @@ const employeeSlice = createSlice({
       .addCase(
         createEmployee.fulfilled,
         (state, action) => {
-          state.employees.push(
-            action.payload.employee
-          );
+          if (state.sortOrder === "oldest") {
+            state.employees.push(action.payload.employee);
+          } else {
+            state.employees.unshift(action.payload.employee);
+          }
         }
       )
 

@@ -17,6 +17,32 @@ import { generateOneTimeJobDocx } from "../utils/docGenerator.js";
 import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { parsePaymentBasis } from "../utils/paymentBasisHelper.js";
 import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
+import { getCreatedAtSortSpec } from "../utils/sortHelper.js";
+
+export const MAX_CUSTOM_FREQUENCY_LENGTH = 100;
+
+export const sanitizeCustomFrequencyLabel = (rawValue) => {
+  if (rawValue === undefined) {
+    return { valid: true, value: undefined };
+  }
+  if (rawValue === null) {
+    return { valid: true, value: "" };
+  }
+  if (typeof rawValue !== "string") {
+    return {
+      valid: false,
+      error: "Custom Service Frequency (For Document) must be text.",
+    };
+  }
+  const trimmed = rawValue.trim();
+  if (trimmed.length > MAX_CUSTOM_FREQUENCY_LENGTH) {
+    return {
+      valid: false,
+      error: `Custom Service Frequency (For Document) cannot exceed ${MAX_CUSTOM_FREQUENCY_LENGTH} characters.`,
+    };
+  }
+  return { valid: true, value: trimmed };
+};
 
 export const getIndiaDateBoundaries = () => {
   const dateParts = new Intl.DateTimeFormat("en-GB", {
@@ -384,6 +410,19 @@ export const createServiceRecord = async (
   }
 
   const isOneTime = payload.frequency === "one-time";
+
+  if (isOneTime) {
+    const parsedCustomFreq = sanitizeCustomFrequencyLabel(
+      payload.customFrequencyLabel,
+    );
+    if (!parsedCustomFreq.valid) {
+      throw createHttpError(400, parsedCustomFreq.error);
+    }
+    payload.customFrequencyLabel = parsedCustomFreq.value ?? "";
+  } else {
+    delete payload.customFrequencyLabel;
+  }
+
   let existingCustomer = customerDoc || null;
 
   // Resolve customer if ID is provided and not already passed
@@ -671,10 +710,12 @@ export const getAllServices = async (req, res) => {
   try {
     await syncServiceStatuses();
 
+    const sortSpec = getCreatedAtSortSpec(req?.query?.sortOrder);
     const services = await Service.find()
       .populate("customer", "fullName phone")
       .populate("employee", "fullName role")
-      .populate("packageId", "packageReference packageName status isArchived");
+      .populate("packageId", "packageReference packageName status isArchived")
+      .sort(sortSpec);
 
     const mappedServices = services.map((s) => ensureUpcomingDates(s));
 
@@ -729,6 +770,29 @@ export const updateService = async (req, res) => {
       });
     }
 
+    const existingIsOneTime = isOneTimeJobService(existingService);
+    if (existingIsOneTime) {
+      const hasIncomingFrequency =
+        Object.hasOwn(payload, "frequency") &&
+        payload.frequency !== undefined &&
+        payload.frequency !== null &&
+        String(payload.frequency).trim() !== "";
+
+      if (
+        hasIncomingFrequency &&
+        normalizeFrequency(payload.frequency) !== "one-time"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            "Frequency cannot be changed for a One Time Job. System frequency must remain One Time Job.",
+        });
+      }
+
+      // Preserve the existing system frequency for One Time Jobs
+      payload.frequency = existingService.frequency;
+    }
+
     let unsetFields = null;
     if (payload.paymentBasis !== undefined) {
       const parsedBasis = parsePaymentBasis(payload.paymentBasis);
@@ -747,8 +811,27 @@ export const updateService = async (req, res) => {
       }
     }
 
-    const effectiveFreq = payload.frequency || existingService.frequency;
-    const isOneTime = effectiveFreq === "one-time";
+    const effectiveFreq = existingIsOneTime
+      ? existingService.frequency
+      : payload.frequency || existingService.frequency;
+    const isOneTime = existingIsOneTime || effectiveFreq === "one-time";
+
+    if (isOneTime) {
+      if (Object.hasOwn(payload, "customFrequencyLabel")) {
+        const parsedCustomFreq = sanitizeCustomFrequencyLabel(
+          payload.customFrequencyLabel,
+        );
+        if (!parsedCustomFreq.valid) {
+          return res.status(400).json({
+            success: false,
+            message: parsedCustomFreq.error,
+          });
+        }
+        payload.customFrequencyLabel = parsedCustomFreq.value;
+      }
+    } else {
+      delete payload.customFrequencyLabel;
+    }
 
     // Conditional Customer Validation for Update
     if (isOneTime) {

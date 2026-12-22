@@ -6,8 +6,10 @@ import { fetchInvoiceById } from "../slices/invoiceSlice";
 import { deleteInvoice } from "../slices/invoiceSlice";
 import { useNavigate } from "react-router-dom";
 import EditInvoiceModal from "../Components/EditInvoiceModel";
+import GenerateNextInvoiceModal from "../Components/GenerateNextInvoiceModal";
 import DocumentPreviewModal from "../Components/DocumentPreviewModal";
 import { FaArrowLeft } from "react-icons/fa";
+import { HiOutlineDocumentDuplicate } from "react-icons/hi2";
 import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
 import { formatDateOnly as formatDate, formatTimestamp } from "../utils/dateUtils";
@@ -17,11 +19,18 @@ function InvoiceDetails() {
   const { id } = useParams();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { isAdmin } = usePermission();
+  const { isAdmin, canCreate } = usePermission();
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showGenerateNextModal, setShowGenerateNextModal] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
 
-  const { invoice, loading, error } = useSelector((state) => state.invoice);
+  const {
+    invoice,
+    generatedFrom,
+    generatedInvoices = [],
+    loading,
+    error,
+  } = useSelector((state) => state.invoice);
   const token = useSelector((state) => state.auth.token);
 
   useEffect(() => {
@@ -108,23 +117,39 @@ function InvoiceDetails() {
       return convertBelowHundred(rest);
     };
 
-    const rupees = Math.round(Number(amount || 0));
+    const convertInteger = (n) => {
+      if (n === 0) return "";
+      const crore = Math.floor(n / 10000000);
+      const lakh = Math.floor((n % 10000000) / 100000);
+      const thousand = Math.floor((n % 100000) / 1000);
+      const rest = n % 1000;
 
-    if (rupees === 0) return "Zero";
+      let words = "";
+      if (crore) {
+        words += `${crore >= 1000 ? convertInteger(crore) : convertBelowThousand(crore)} Crore `;
+      }
+      if (lakh) words += `${convertBelowThousand(lakh)} Lakh `;
+      if (thousand) words += `${convertBelowThousand(thousand)} Thousand `;
+      if (rest) words += convertBelowThousand(rest);
+      return words.trim();
+    };
 
-    const crore = Math.floor(rupees / 10000000);
-    const lakh = Math.floor((rupees % 10000000) / 100000);
-    const thousand = Math.floor((rupees % 100000) / 1000);
-    const rest = rupees % 1000;
+    const numeric = Number(amount);
+    if (!Number.isFinite(numeric) || numeric <= 0) return "Zero";
 
-    let words = "";
+    const rounded = Math.round((numeric + Number.EPSILON) * 100) / 100;
+    let rupees = Math.floor(rounded);
+    let paise = Math.round((rounded - rupees) * 100);
+    if (paise === 100) {
+      rupees += 1;
+      paise = 0;
+    }
 
-    if (crore) words += `${convertBelowThousand(crore)} Crore `;
-    if (lakh) words += `${convertBelowThousand(lakh)} Lakh `;
-    if (thousand) words += `${convertBelowThousand(thousand)} Thousand `;
-    if (rest) words += convertBelowThousand(rest);
-
-    return words.trim();
+    const rupeeWords = rupees > 0 ? convertInteger(rupees) : "Zero";
+    if (paise > 0) {
+      return `${rupeeWords} And Paisa ${convertBelowHundred(paise)}`;
+    }
+    return rupeeWords;
   };
 
   if (loading) {
@@ -213,6 +238,39 @@ function InvoiceDetails() {
           </div>
 
           <div className="flex flex-wrap gap-2">
+            {canCreate && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    invoice.status === "Cancelled" ||
+                    invoice.paymentStatus === "Cancelled"
+                  ) {
+                    toast.error(
+                      "Cannot generate a new invoice from a cancelled invoice.",
+                    );
+                    return;
+                  }
+                  setShowGenerateNextModal(true);
+                }}
+                title={
+                  invoice.status === "Cancelled" ||
+                  invoice.paymentStatus === "Cancelled"
+                    ? "Cannot generate a new invoice from a cancelled invoice"
+                    : "Generate Next Invoice"
+                }
+                className={`inline-flex items-center gap-1.5 text-white px-4 py-2.5 rounded-lg font-semibold transition ${
+                  invoice.status === "Cancelled" ||
+                  invoice.paymentStatus === "Cancelled"
+                    ? "bg-emerald-600/50 cursor-not-allowed"
+                    : "bg-emerald-600 cursor-pointer hover:bg-emerald-700"
+                }`}
+              >
+                <HiOutlineDocumentDuplicate className="size-4 shrink-0" />
+                Generate Next Invoice
+              </button>
+            )}
+
             <button
               onClick={() => setShowPreview(true)}
               className="bg-slate-900 cursor-pointer text-white px-5 py-2.5 rounded-lg font-semibold hover:bg-black transition"
@@ -450,19 +508,39 @@ function InvoiceDetails() {
                   </tr>
                 ))
               ) : (
-                invoice.services?.map((service) => (
-                  <tr key={service._id} className="border-b">
-                    <td className="py-4">{service.serviceName}</td>
+                <>
+                  {invoice.services?.map((service) => (
+                    <tr key={service._id} className="border-b">
+                      <td className="py-4">{service.serviceName}</td>
 
-                    <td className="py-4">{service.desc || "-"}</td>
+                      <td className="py-4">{service.desc || "-"}</td>
 
-                    <td className="py-4 text-right font-semibold">
-                      {service.amount !== null && service.amount !== undefined
-                        ? `₹${service.amount?.toLocaleString()}`
-                        : "-"}
-                    </td>
-                  </tr>
-                ))
+                      <td className="py-4 text-right font-semibold">
+                        {service.amount !== null && service.amount !== undefined
+                          ? `₹${service.amount?.toLocaleString()}`
+                          : "-"}
+                      </td>
+                    </tr>
+                  ))}
+                  {invoice.customServices?.map((cs, idx) => (
+                    <tr key={cs._id || `custom-${idx}`} className="border-b">
+                      <td className="py-4">
+                        <span className="font-medium text-slate-900">
+                          {cs.serviceName}
+                        </span>
+                        <span className="ml-2 text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                          Custom
+                        </span>
+                      </td>
+
+                      <td className="py-4">{cs.desc || "-"}</td>
+
+                      <td className="py-4 text-right font-semibold">
+                        ₹{Number(cs.amount || 0).toLocaleString("en-IN")}
+                      </td>
+                    </tr>
+                  ))}
+                </>
               )}
             </tbody>
           </table>
@@ -640,12 +718,108 @@ function InvoiceDetails() {
         </div>
       )}
 
+      {String(invoice._id) === String(id) &&
+        (generatedFrom || generatedInvoices.length > 0) && (
+        <div className="bg-white rounded-xl shadow-sm p-6 mt-6">
+          <h2 className="text-xl font-semibold mb-4">Invoice Generation History</h2>
+
+          {generatedFrom && (
+            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/60 px-4 py-3 text-sm text-slate-800">
+              <span className="font-medium text-slate-600">Generated from:</span>{" "}
+              {generatedFrom.isAvailable ? (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/invoices/${generatedFrom._id}`)}
+                  className="font-mono font-bold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer"
+                >
+                  {generatedFrom.invoiceNumber}
+                </button>
+              ) : (
+                <span className="font-medium text-slate-500 italic">
+                  {generatedFrom.invoiceNumber
+                    ? `${generatedFrom.invoiceNumber} (Deleted / unavailable)`
+                    : "Original invoice (Deleted / unavailable)"}
+                </span>
+              )}
+              {generatedFrom.invoiceDate && (
+                <span className="ml-3 text-xs text-slate-500">
+                  Date: {formatDate(generatedFrom.invoiceDate)}
+                </span>
+              )}
+              {generatedFrom.totalAmount !== null &&
+                generatedFrom.totalAmount !== undefined && (
+                  <span className="ml-3 text-xs text-slate-500">
+                    Amount: ₹
+                    {Number(generatedFrom.totalAmount).toLocaleString("en-IN")}
+                  </span>
+                )}
+            </div>
+          )}
+
+          {generatedInvoices.length > 0 && (
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
+                Invoices Generated from {invoice.invoiceNumber} ({generatedInvoices.length})
+              </p>
+              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+                {generatedInvoices.map((child) => (
+                  <div
+                    key={child._id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm hover:bg-slate-50"
+                  >
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/invoices/${child._id}`)}
+                        className="font-mono font-semibold text-blue-700 hover:text-blue-900 hover:underline cursor-pointer"
+                      >
+                        {child.invoiceNumber}
+                      </button>
+                      <span className="text-xs text-slate-500">
+                        {formatDate(child.invoiceDate)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="font-semibold text-slate-800">
+                        ₹{Number(child.totalAmount || 0).toLocaleString("en-IN")}
+                      </span>
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${getPaymentStatusColor(
+                          child.paymentStatus,
+                        )}`}
+                      >
+                        {child.paymentStatus}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {showEditModal && (
         <EditInvoiceModal
           isOpen={showEditModal}
           onClose={() => setShowEditModal(false)}
           invoice={invoice}
           onUpdated={() => dispatch(fetchInvoiceById(id))}
+        />
+      )}
+
+      {showGenerateNextModal && (
+        <GenerateNextInvoiceModal
+          isOpen={showGenerateNextModal}
+          onClose={() => setShowGenerateNextModal(false)}
+          sourceInvoice={invoice}
+          onGenerated={(createdInvoice) => {
+            if (createdInvoice?._id) {
+              navigate(`/invoices/${createdInvoice._id}`);
+            } else {
+              dispatch(fetchInvoiceById(id));
+            }
+          }}
         />
       )}
 

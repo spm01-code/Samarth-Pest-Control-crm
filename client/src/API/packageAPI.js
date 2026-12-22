@@ -33,6 +33,7 @@ export const fetchPackagesAPI = async (params = {}, token) => {
   }
   if (params.page) qs.set("page", String(params.page));
   if (params.limit) qs.set("limit", String(params.limit));
+  qs.set("sortOrder", params.sortOrder === "oldest" ? "oldest" : "newest");
 
   const queryStr = qs.toString();
   const response = await fetch(`${API_URL}${queryStr ? `?${queryStr}` : ""}`, {

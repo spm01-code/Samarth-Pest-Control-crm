@@ -223,6 +223,7 @@ await test("3. Legacy / corrupted DB records returned by getService & getAllServ
     const q = {
       select: () => q,
       populate: () => q,
+      sort: () => q,
       then: (resolve) => resolve([corruptedLegacyDoc]),
     };
     return q;

@@ -13,6 +13,7 @@ import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { normalizeBillingPeriod } from "../utils/docGenerator.js";
 import { numberToWords } from "./invoiceController.js";
 import { parsePaymentBasis } from "../utils/paymentBasisHelper.js";
+import { getCreatedAtSortSpec } from "../utils/sortHelper.js";
 
 const VALID_PACKAGE_STATUSES = [
   "Draft",
@@ -436,7 +437,8 @@ export const getAllPackages = async (req, res) => {
       includeArchived = "false",
       page = "1",
       limit = "50",
-    } = req.query;
+      sortOrder = "newest",
+    } = req?.query || {};
 
     const query = {};
     if (status && status !== "ALL") {
@@ -471,12 +473,13 @@ export const getAllPackages = async (req, res) => {
     const pageNum = Math.max(1, parseInt(page, 10) || 1);
     const limitNum = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
 
+    const sortSpec = getCreatedAtSortSpec(sortOrder);
     const [total, packages] = await Promise.all([
       Package.countDocuments(query),
       Package.find(query)
         .populate("customer", "fullName companyName phone email address gstNumber")
         .populate("services", "serviceName frequency status serviceDate nextServiceDate jobNo documentNumber amount totalAmount")
-        .sort({ createdAt: -1 })
+        .sort(sortSpec)
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum),
     ]);

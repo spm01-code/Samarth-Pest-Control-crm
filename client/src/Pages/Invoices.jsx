@@ -7,13 +7,21 @@ import {
   bulkDeleteInvoices,
 } from "../slices/invoiceSlice";
 import { FaPlus } from "react-icons/fa";
-import { HiOutlineEye, HiOutlinePencilSquare, HiOutlineUser, HiOutlineTrash } from "react-icons/hi2";
+import {
+  HiOutlineEye,
+  HiOutlinePencilSquare,
+  HiOutlineUser,
+  HiOutlineTrash,
+  HiOutlineDocumentDuplicate,
+} from "react-icons/hi2";
 import CreateInvoiceModal from "../Components/CreateInvoiceModel";
 import EditInvoiceModal from "../Components/EditInvoiceModel";
+import GenerateNextInvoiceModal from "../Components/GenerateNextInvoiceModal";
 import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
 import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
+import SortOrderSelect from "../Components/SortOrderSelect";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
 import useBulkSelection from "../hooks/useBulkSelection";
@@ -26,17 +34,18 @@ import { notifyBulkDeleteResult } from "../utils/bulkDeleteToast";
 function InvoicePage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const { isAdmin } = usePermission();
+  const { isAdmin, canCreate } = usePermission();
 
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingInvoice, setEditingInvoice] = useState(null);
+  const [generatingFromInvoice, setGeneratingFromInvoice] = useState(null);
   const [statusFilter, setStatusFilter] = useState("All");
   const [invoiceTypeFilter, setInvoiceTypeFilter] = useState("All");
   const [search, setSearch] = useState("");
   const [showBulkConfirm, setShowBulkConfirm] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
-  const { invoices, loading, error } = useSelector(
+  const { invoices, loading, error, sortOrder = "newest" } = useSelector(
     (state) => state.invoice
   );
 
@@ -210,8 +219,29 @@ function InvoicePage() {
         )}
       </div>
 
-      <div className="bg-white rounded-xl shadow-sm p-4 mb-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex flex-wrap gap-3">
+      <div className="bg-white rounded-xl shadow-sm p-4 mb-6 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <input
+            type="text"
+            placeholder="Search by Invoice No, Customer, or Work Order..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full sm:flex-1 sm:max-w-md px-4 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600 text-sm"
+          />
+          <SortOrderSelect
+            id="invoices-sort-order"
+            value={sortOrder}
+            onChange={(nextOrder) => {
+              if (nextOrder === sortOrder) return;
+              dispatch(fetchInvoices(nextOrder));
+            }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wide mr-1">
+            Status:
+          </span>
           {[
             "All",
             "Pending",
@@ -223,9 +253,9 @@ function InvoicePage() {
             <button
               key={status}
               onClick={() => setStatusFilter(status)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+              className={`whitespace-nowrap px-3.5 py-1.5 rounded-lg text-sm font-medium transition cursor-pointer ${
                 statusFilter === status
-                  ? "bg-blue-600 text-white"
+                  ? "bg-blue-600 text-white shadow-xs"
                   : "bg-slate-100 hover:bg-slate-200 text-slate-700"
               }`}
             >
@@ -233,13 +263,6 @@ function InvoicePage() {
             </button>
           ))}
         </div>
-        <input
-          type="text"
-          placeholder="Search by Invoice No, Customer, or Work Order..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full md:w-80 px-4 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600 text-sm"
-        />
       </div>
 
       <DataTable
@@ -269,7 +292,7 @@ function InvoicePage() {
           { key: "payment", label: "Payment", width: "12%" },
           { key: "status", label: "Status", width: "10%" },
           { key: "dueDate", label: "Due Date", width: "11%" },
-          { key: "actions", label: "Actions", width: "200px" },
+          { key: "actions", label: "Actions", width: "240px" },
         ]}
         loading={loading}
         error={error}
@@ -340,7 +363,7 @@ function InvoicePage() {
               {formatDate(invoice.dueDate)}
             </td>
 
-            <td className="p-3.5 sticky right-0 bg-white group-hover:bg-slate-50 border-l border-slate-100 shadow-[-4px_0px_8px_rgba(0,0,0,0.03)] z-10 w-[200px]">
+            <td className="p-3.5 sticky right-0 bg-white group-hover:bg-slate-50 border-l border-slate-100 shadow-[-4px_0px_8px_rgba(0,0,0,0.03)] z-10 w-[240px]">
               <div className="flex items-center justify-end gap-1.5">
                 <button
                   type="button"
@@ -351,6 +374,39 @@ function InvoicePage() {
                   <HiOutlineEye className="size-3.5 shrink-0" />
                   View
                 </button>
+
+                {canCreate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        invoice.status === "Cancelled" ||
+                        invoice.paymentStatus === "Cancelled"
+                      ) {
+                        toast.error(
+                          "Cannot generate a new invoice from a cancelled invoice.",
+                        );
+                        return;
+                      }
+                      setGeneratingFromInvoice(invoice);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold transition ${
+                      invoice.status === "Cancelled" ||
+                      invoice.paymentStatus === "Cancelled"
+                        ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed"
+                        : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:border-emerald-300 cursor-pointer"
+                    }`}
+                    title={
+                      invoice.status === "Cancelled" ||
+                      invoice.paymentStatus === "Cancelled"
+                        ? "Cannot generate from a cancelled invoice"
+                        : "Generate Next Invoice"
+                    }
+                    aria-label={`Generate next invoice from ${invoice.invoiceNumber}`}
+                  >
+                    <HiOutlineDocumentDuplicate className="size-3.5 shrink-0" />
+                  </button>
+                )}
 
                 {isAdmin && (
                   <button
@@ -400,6 +456,20 @@ function InvoicePage() {
           onClose={() => setEditingInvoice(null)}
           invoice={editingInvoice}
           onUpdated={() => dispatch(fetchInvoices())}
+        />
+      )}
+
+      {generatingFromInvoice && (
+        <GenerateNextInvoiceModal
+          isOpen={Boolean(generatingFromInvoice)}
+          onClose={() => setGeneratingFromInvoice(null)}
+          sourceInvoice={generatingFromInvoice}
+          onGenerated={(createdInvoice) => {
+            dispatch(fetchInvoices());
+            if (createdInvoice?._id) {
+              navigate(`/invoices/${createdInvoice._id}`);
+            }
+          }}
         />
       )}
 

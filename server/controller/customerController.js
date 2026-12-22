@@ -1,5 +1,6 @@
 ﻿import Customer from "../model/customerModel.js";
 import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
+import { getCreatedAtSortSpec } from "../utils/sortHelper.js";
 import {
   getPrefixFromName,
   allocateSmallestJobNo,
@@ -65,7 +66,7 @@ export const createCustomer = async (req, res) => {
 // Get All Customers
 export const getAllCustomers = async (req, res) => {
   try {
-    const { search, includeArchived, status } = req.query;
+    const { search, includeArchived, status } = req?.query || {};
     let query = {};
 
     if (status === "archived" || includeArchived === "only") {
@@ -92,7 +93,8 @@ export const getAllCustomers = async (req, res) => {
       delete query.isArchived;
     }
 
-    const customers = await Customer.find(query).sort({ jobNo: 1, createdAt: -1 });
+    const sortSpec = getCreatedAtSortSpec(req?.query?.sortOrder);
+    const customers = await Customer.find(query).sort(sortSpec);
 
     res.status(200).json(customers);
   } catch (error) {

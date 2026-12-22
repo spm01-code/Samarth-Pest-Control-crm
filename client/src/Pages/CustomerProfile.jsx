@@ -120,12 +120,21 @@ function CustomerProfile() {
   });
 
   const getQuotationTotal = (quotation) => {
+    if (
+      quotation.totalAmount !== null &&
+      quotation.totalAmount !== undefined &&
+      quotation.totalAmount !== "" &&
+      Number.isFinite(Number(quotation.totalAmount))
+    ) {
+      return Number(quotation.totalAmount);
+    }
+
     const quotationServices = Array.isArray(quotation.services)
       ? quotation.services
       : [];
 
     return quotationServices.reduce(
-      (total, service) => total + Number(service.cost || 0),
+      (total, service) => total + (Number(service.cost) || 0),
       0,
     );
   };
