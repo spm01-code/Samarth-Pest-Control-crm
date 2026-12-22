@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import CreateEmployeeModel from "../Components/CreateEmployeeModel";
 import { FaPlus } from "react-icons/fa";
 import TooltipCell from "../Components/TooltipCell";
+import SortOrderSelect from "../Components/SortOrderSelect";
 import usePermission from "../hooks/usePermission";
 import useBulkSelection from "../hooks/useBulkSelection";
 import {
@@ -24,7 +25,7 @@ function Employees() {
   const [showBulkConfirm, setShowBulkConfirm] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
-  const { employees, loading, error } = useSelector((state) => state.employee);
+  const { employees, loading, error, sortOrder = "newest" } = useSelector((state) => state.employee);
 
   const [search, setSearch] = useState("");
 
@@ -124,15 +125,25 @@ function Employees() {
         ))}
       </div>
 
-      {/* Search & Bulk Actions */}
+      {/* Search, Sort & Bulk Actions */}
       <div className="bg-white rounded-xl p-3 mb-4 shadow-md shadow-blue-600/15 border border-blue-600/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <input
-          type="text"
-          placeholder="Search Employee..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="flex-1 bg-white rounded-lg px-3 py-2 outline-none border border-slate-200 focus:border-blue-500 text-sm"
-        />
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+          <input
+            type="text"
+            placeholder="Search Employee..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="flex-1 bg-white rounded-lg px-3 py-2 outline-none border border-slate-200 focus:border-blue-500 text-sm"
+          />
+          <SortOrderSelect
+            id="employees-sort-order"
+            value={sortOrder}
+            onChange={(nextOrder) => {
+              if (nextOrder === sortOrder) return;
+              dispatch(fetchEmployees(nextOrder));
+            }}
+          />
+        </div>
         {isAdmin && (
           <BulkSelectControls
             selectionMode={selectionMode}

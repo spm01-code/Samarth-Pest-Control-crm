@@ -26,9 +26,11 @@ export const createInvoiceAPI = async (
 };
 
 export const fetchInvoicesAPI = async (
-  token
+  token,
+  sortOrder = "newest"
 ) => {
-  const response = await fetch(API_URL, {
+  const normalizedOrder = sortOrder === "oldest" ? "oldest" : "newest";
+  const response = await fetch(`${API_URL}?sortOrder=${encodeURIComponent(normalizedOrder)}`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
@@ -160,6 +162,34 @@ export const bulkDeleteInvoicesAPI = async (ids, token) => {
 
   if (!response.ok) {
     throw new Error(data.message || "Failed to delete invoices");
+  }
+
+  return data;
+};
+
+export const generateNextInvoiceAPI = async (
+  sourceInvoiceId,
+  payload,
+  token
+) => {
+  const response = await fetch(`${API_URL}/${sourceInvoiceId}/generate-next`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      ...(payload?.clientRequestId
+        ? { "Idempotency-Key": payload.clientRequestId }
+        : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.message || "Failed to generate next invoice"
+    );
   }
 
   return data;

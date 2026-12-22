@@ -15,6 +15,7 @@ import {
 } from "../utils/serviceDateCalculator";
 import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
+import SortOrderSelect from "../Components/SortOrderSelect";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
 import { formatPaymentBasis } from "../utils/paymentBasis";
@@ -34,7 +35,7 @@ function Services({ isOneTimePage = false }) {
 
   const isOneTimeView = isOneTimePage || location.pathname === "/one-time-jobs";
 
-  const { services, loading, error } = useSelector((state) => state.services);
+  const { services, loading, error, sortOrder = "newest" } = useSelector((state) => state.services);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -234,7 +235,7 @@ function Services({ isOneTimePage = false }) {
 
       {/* Search and Frequency Filter Section */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-4 mb-6 space-y-3.5">
-        {/* Search Bar + Bulk Select */}
+        {/* Search Bar + Sort + Bulk Select */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-3">
           <div className="relative flex-1">
             <FaSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-sm" />
@@ -246,6 +247,14 @@ function Services({ isOneTimePage = false }) {
               className="w-full pl-11 pr-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 hover:bg-white focus:bg-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 text-sm text-slate-800 placeholder-slate-400 transition"
             />
           </div>
+          <SortOrderSelect
+            id={isOneTimeView ? "one-time-jobs-sort-order" : "services-sort-order"}
+            value={sortOrder}
+            onChange={(nextOrder) => {
+              if (nextOrder === sortOrder) return;
+              dispatch(fetchServices(nextOrder));
+            }}
+          />
           {isAdmin && (
             <BulkSelectControls
               selectionMode={selectionMode}

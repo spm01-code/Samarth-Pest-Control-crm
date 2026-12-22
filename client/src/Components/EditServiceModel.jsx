@@ -178,6 +178,7 @@ function EditServiceModal({ service, onClose }) {
     serviceName: service?.serviceName || "",
     desc: service?.desc || "",
     frequency: normalizeFrequency(service?.frequency) || "",
+    customFrequencyLabel: service?.customFrequencyLabel || "",
     serviceDate: formatDateForInput(service?.serviceDate),
     upcomingServiceDates: initialUpcoming(),
     amount: initialTotal === "" ? "" : String(initialTotal),
@@ -417,8 +418,21 @@ function EditServiceModal({ service, onClose }) {
     e.preventDefault();
 
     const payload = { ...formData };
+    const originalIsOneTime = normalizeFrequency(service?.frequency) === "one-time";
 
-    if (payload.frequency === "one-time") {
+    if (originalIsOneTime || payload.frequency === "one-time") {
+      // Never send a frequency change for an existing One Time Job
+      if (originalIsOneTime) {
+        delete payload.frequency;
+      }
+
+      const trimmedCustomFreq = (formData.customFrequencyLabel || "").trim();
+      if (trimmedCustomFreq.length > 100) {
+        toast.error("Custom Service Frequency (For Document) cannot exceed 100 characters");
+        return;
+      }
+      payload.customFrequencyLabel = trimmedCustomFreq;
+
       if (!payload.customerName || !payload.customerName.trim()) {
         toast.error("Customer name is required for One Time services");
         return;
@@ -466,6 +480,7 @@ function EditServiceModal({ service, onClose }) {
         payload.serviceOccurrences[0].employee = payload.employee || null;
       }
     } else {
+      delete payload.customFrequencyLabel;
       if (!payload.customer) {
         toast.error("Please select a registered customer for this service");
         return;
@@ -533,7 +548,8 @@ function EditServiceModal({ service, onClose }) {
     window.setTimeout(onClose, 200);
   };
 
-  const isOneTime = formData.frequency === "one-time";
+  const isOriginalOneTime = normalizeFrequency(service?.frequency) === "one-time";
+  const isOneTime = isOriginalOneTime || formData.frequency === "one-time";
 
   return createPortal(
     <div
@@ -909,27 +925,38 @@ function EditServiceModal({ service, onClose }) {
               </div>
             )}
 
-            <div>
-              <label className="block mb-1 text-sm font-medium text-gray-700">
-                Frequency
-              </label>
-              <select
-                name="frequency"
-                value={formData.frequency}
-                onChange={handleChange}
-                className="w-full border rounded-xl p-3"
-              >
-                <option value="one-time">One Time</option>
-                <option value="weekly">Weekly</option>
-                <option value="twice a week">Twice a Week</option>
-                <option value="monthly">Monthly</option>
-                <option value="Fourth nightly">Fourth nightly</option>
-                <option value="Quarterly">Quarterly</option>
-                <option value="Half-Yearly">Half-Yearly</option>
-                <option value="Yearly 3 services">Yearly 3 services</option>
-                <option value="Yearly">Yearly</option>
-              </select>
-            </div>
+            {!isOriginalOneTime ? (
+              <div>
+                <label className="block mb-1 text-sm font-medium text-gray-700">
+                  Frequency
+                </label>
+                <select
+                  name="frequency"
+                  value={formData.frequency}
+                  onChange={handleChange}
+                  className="w-full border rounded-xl p-3"
+                >
+                  <option value="one-time">One Time</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="twice a week">Twice a Week</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="Fourth nightly">Fourth nightly</option>
+                  <option value="Quarterly">Quarterly</option>
+                  <option value="Half-Yearly">Half-Yearly</option>
+                  <option value="Yearly 3 services">Yearly 3 services</option>
+                  <option value="Yearly">Yearly</option>
+                </select>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 flex items-center justify-between gap-2">
+                <span className="text-sm font-medium text-slate-700">
+                  System Frequency
+                </span>
+                <span className="text-xs font-semibold text-amber-900 bg-amber-100 border border-amber-200 px-3 py-1 rounded-full">
+                  One Time Job
+                </span>
+              </div>
+            )}
 
             {isOneTime && (
               <div className="bg-amber-50/70 border border-amber-200/80 rounded-xl p-3 space-y-1.5">
@@ -1062,6 +1089,24 @@ function EditServiceModal({ service, onClose }) {
                       onChange={handleChange}
                       className="w-full border rounded-xl p-3 bg-white"
                     />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block mb-1 text-sm font-medium text-gray-700">
+                      Custom Service Frequency (For Document){" "}
+                      <span className="text-xs font-normal text-slate-500">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      name="customFrequencyLabel"
+                      maxLength={100}
+                      placeholder="e.g. As per requirement, Special treatment – 2 visits"
+                      value={formData.customFrequencyLabel}
+                      onChange={handleChange}
+                      className="w-full border rounded-xl p-3 bg-white"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Leave blank to display &ldquo;One Time Job&rdquo; in generated documents. System frequency always remains One Time Job.
+                    </p>
                   </div>
                   <div className="md:col-span-2">
                     <label className="block mb-1 text-sm font-medium text-gray-700">Client Signature / Name</label>

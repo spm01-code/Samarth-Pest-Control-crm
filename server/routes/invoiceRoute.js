@@ -1,6 +1,7 @@
 import express from "express";
 import {
   createInvoice,
+  generateNextInvoice,
   getInvoiceById,
   getInvoiceByServiceId,
   getInvoices,
@@ -18,6 +19,7 @@ router.use(blockEmployeeMutations);
 
 // Allowed for Employee and Admin
 router.post("/create", createInvoice);
+router.post("/:invoiceId/generate-next", generateNextInvoice);
 router.get("/service/:serviceId", getInvoiceByServiceId);
 router.get("/:id/docx", generateInvoiceDocxFile);
 router.get("/:id/pdf", generateInvoicePdf);

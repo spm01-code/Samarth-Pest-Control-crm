@@ -11,12 +11,21 @@ import {
 } from "../API/packageAPI";
 import withFreshToken from "../utils/withFreshToken";
 
+const normalizeSortArg = (raw, fallback = "newest") => {
+  if (raw === "oldest" || raw === "newest") return raw;
+  return fallback === "oldest" ? "oldest" : "newest";
+};
+
 export const fetchPackages = createAsyncThunk(
   "packages/fetchPackages",
   async (params = {}, thunkAPI) => {
     try {
+      const sortOrder = normalizeSortArg(
+        params.sortOrder,
+        thunkAPI.getState().package?.sortOrder,
+      );
       return await withFreshToken(thunkAPI, (token) =>
-        fetchPackagesAPI(params, token),
+        fetchPackagesAPI({ ...params, sortOrder }, token),
       );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
@@ -147,6 +156,8 @@ const packageSlice = createSlice({
       totalPages: 1,
     },
     currentPackage: null,
+    sortOrder: "newest",
+    activeListRequestId: null,
     loading: false,
     detailLoading: false,
     actionLoading: false,
@@ -156,14 +167,28 @@ const packageSlice = createSlice({
     clearCurrentPackage: (state) => {
       state.currentPackage = null;
     },
+    setPackageSortOrder: (state, action) => {
+      state.sortOrder = normalizeSortArg(action.payload, "newest");
+    },
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchPackages.pending, (state) => {
+      .addCase(fetchPackages.pending, (state, action) => {
         state.loading = true;
         state.error = null;
+        state.activeListRequestId = action.meta.requestId;
+        state.sortOrder = normalizeSortArg(
+          action.meta.arg?.sortOrder,
+          state.sortOrder,
+        );
       })
       .addCase(fetchPackages.fulfilled, (state, action) => {
+        if (
+          state.activeListRequestId &&
+          state.activeListRequestId !== action.meta.requestId
+        ) {
+          return;
+        }
         state.loading = false;
         state.list = action.payload?.packages || [];
         if (action.payload?.pagination) {
@@ -171,6 +196,12 @@ const packageSlice = createSlice({
         }
       })
       .addCase(fetchPackages.rejected, (state, action) => {
+        if (
+          state.activeListRequestId &&
+          state.activeListRequestId !== action.meta.requestId
+        ) {
+          return;
+        }
         state.loading = false;
         state.error = action.payload || "Failed to load packages";
       })
@@ -218,7 +249,11 @@ const packageSlice = createSlice({
             typeof created.customer === "object"
               ? created.customer?._id
               : created.customer;
-          state.list.unshift(created);
+          if (state.sortOrder === "oldest") {
+            state.list.push(created);
+          } else {
+            state.list.unshift(created);
+          }
           if (
             state.customerPackagesCustomerId &&
             String(createdCustId) === String(state.customerPackagesCustomerId)
@@ -330,5 +365,5 @@ const packageSlice = createSlice({
   },
 });
 
-export const { clearCurrentPackage } = packageSlice.actions;
+export const { clearCurrentPackage, setPackageSortOrder } = packageSlice.actions;
 export default packageSlice.reducer;

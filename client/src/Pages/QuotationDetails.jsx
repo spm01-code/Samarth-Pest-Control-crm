@@ -130,10 +130,19 @@ function QuotationDetails() {
   const treatments = Array.isArray(quotation.treatments)
     ? quotation.treatments
     : [];
-  const totalCost = services.reduce(
-    (total, service) => total + Number(service.cost || 0),
+  const hasExplicitCost = (value) =>
+    value !== null &&
+    value !== undefined &&
+    value !== "" &&
+    Number.isFinite(Number(value));
+  const legacyServicesTotal = services.reduce(
+    (total, service) =>
+      total + (hasExplicitCost(service.cost) ? Number(service.cost) : 0),
     0,
   );
+  const totalCost = hasExplicitCost(quotation.totalAmount)
+    ? Number(quotation.totalAmount)
+    : legacyServicesTotal;
   const snap = quotation.customerSnapshot || {};
   const isRegisteredCustomer = Boolean(
     quotation.customer &&
@@ -461,7 +470,9 @@ function QuotationDetails() {
                       </td>
                       <td className="p-4">{service.frequency}</td>
                       <td className="p-4 text-right font-medium">
-                        ₹{formatAmount(service.cost)}
+                        {hasExplicitCost(service.cost)
+                          ? `₹${formatAmount(service.cost)}`
+                          : "-"}
                       </td>
                       <td className="p-4 text-sm text-slate-600">
                         {formatPaymentBasis(service.paymentBasis)}

@@ -15,7 +15,10 @@ const request = async (path, token, options = {}) => {
 
 export const createRenewalAPI = (renewalData, token) =>
   request("/create", token, { method: "POST", body: JSON.stringify(renewalData) });
-export const fetchRenewalsAPI = (token) => request("", token);
+export const fetchRenewalsAPI = (token, sortOrder = "newest") => {
+  const normalizedOrder = sortOrder === "oldest" ? "oldest" : "newest";
+  return request(`?sortOrder=${encodeURIComponent(normalizedOrder)}`, token);
+};
 export const fetchRenewalByIdAPI = (id, token) => request(`/${id}`, token);
 export const updateRenewalAPI = (id, renewalData, token) =>
   request(`/${id}`, token, { method: "PUT", body: JSON.stringify(renewalData) });

@@ -38,6 +38,99 @@ const emptyTreatment = () => ({
   paymentBasis: "",
 });
 
+const hasNumericValue = (value) =>
+  value !== undefined &&
+  value !== null &&
+  String(value).trim() !== "" &&
+  Number.isFinite(Number(value));
+
+const MAX_QUOTATION_AMOUNT = 999999999999.99;
+
+const validateTotalQuotationAmount = (rawValue) => {
+  if (
+    rawValue === undefined ||
+    rawValue === null ||
+    String(rawValue).trim() === ""
+  ) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) is required.",
+    };
+  }
+  const rawStr = String(rawValue).trim();
+  if (!/^-?\d+(\.\d+)?$/.test(rawStr)) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) must be a valid numeric amount.",
+    };
+  }
+  const num = Number(rawStr);
+  if (!Number.isFinite(num)) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) must be a valid numeric amount.",
+    };
+  }
+  if (num <= 0) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) must be greater than zero.",
+    };
+  }
+  const decimalPart = rawStr.includes(".") ? rawStr.split(".")[1] : "";
+  if (decimalPart.length > 2) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) can have at most 2 decimal places.",
+    };
+  }
+  if (num > MAX_QUOTATION_AMOUNT) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) exceeds the maximum supported value.",
+    };
+  }
+  return { valid: true, value: Number(num.toFixed(2)) };
+};
+
+const validateOptionalServiceCost = (rawValue, index) => {
+  if (
+    rawValue === undefined ||
+    rawValue === null ||
+    String(rawValue).trim() === ""
+  ) {
+    return { valid: true, value: null };
+  }
+  const costStr = String(rawValue).trim();
+  if (!/^-?\d+(\.\d+)?$/.test(costStr)) {
+    return {
+      valid: false,
+      message: `Service #${index + 1} cost must be a valid number or left blank.`,
+    };
+  }
+  const costNum = Number(costStr);
+  if (!Number.isFinite(costNum) || costNum < 0) {
+    return {
+      valid: false,
+      message: `Service #${index + 1} cost must be a non-negative number or left blank.`,
+    };
+  }
+  const decimalPart = costStr.includes(".") ? costStr.split(".")[1] : "";
+  if (decimalPart.length > 2) {
+    return {
+      valid: false,
+      message: `Service #${index + 1} cost can have at most 2 decimal places.`,
+    };
+  }
+  if (costNum > MAX_QUOTATION_AMOUNT) {
+    return {
+      valid: false,
+      message: `Service #${index + 1} cost exceeds the maximum supported value.`,
+    };
+  }
+  return { valid: true, value: Number(costNum.toFixed(2)) };
+};
+
 const getInitialFormData = (
   initialCustomer,
   initialQuotation = null,
@@ -53,6 +146,17 @@ const getInitialFormData = (
     const hasExistingCust = Boolean(custId || initialCustomer?._id);
 
     const isAtt = initialQuotation.quotationType === "ATT";
+    const legacyServicesSum = Array.isArray(initialQuotation.services)
+      ? initialQuotation.services.reduce(
+          (sum, s) => sum + (hasNumericValue(s.cost) ? Number(s.cost) : 0),
+          0,
+        )
+      : 0;
+    const initialTotalAmount = hasNumericValue(initialQuotation.totalAmount)
+      ? String(initialQuotation.totalAmount)
+      : legacyServicesSum > 0
+        ? String(legacyServicesSum)
+        : "";
 
     return {
       quotationType: initialQuotation.quotationType || "PC",
@@ -109,13 +213,14 @@ const getInitialFormData = (
           "",
       },
       premises: initialQuotation.premises || "",
+      totalAmount: initialTotalAmount,
       services:
         Array.isArray(initialQuotation.services) &&
         initialQuotation.services.length > 0
           ? initialQuotation.services.map((s) => ({
               serviceName: s.serviceName || "",
               frequency: s.frequency || "",
-              cost: s.cost ?? "",
+              cost: hasNumericValue(s.cost) ? String(s.cost) : "",
               paymentBasis: s.paymentBasis || "",
               location: s.location || "",
             }))
@@ -170,6 +275,7 @@ const getInitialFormData = (
       gstNumber: initialCustomer?.gstNumber || "",
     },
     premises: initialCustomer?.address || "",
+    totalAmount: "",
     services: isAtt ? [] : [emptyService()],
     paymentTerm: isAtt
       ? "Within 10 Days From The Date Of Submission Of invoice"
@@ -220,6 +326,7 @@ function CreateQuotationModal({
   const [showCustomers, setShowCustomers] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
+  const [totalAmountError, setTotalAmountError] = useState("");
 
   const token = useSelector((state) => state.auth.token);
   const { quotations = [] } = useSelector((state) => state.quotation);
@@ -261,11 +368,20 @@ function CreateQuotationModal({
     );
     setShowCustomers(false);
     setSubmitError("");
+    setTotalAmountError("");
     onClose();
   };
 
   const handleChange = (event) => {
     const { name, value } = event.target;
+    if (name === "totalAmount") {
+      setFormData((current) => ({ ...current, totalAmount: value }));
+      if (totalAmountError) {
+        const check = validateTotalQuotationAmount(value);
+        setTotalAmountError(check.valid ? "" : check.message);
+      }
+      return;
+    }
     if (name === "quotationType") {
       setFormData((current) => {
         if (value === "ATT") {
@@ -363,10 +479,10 @@ function CreateQuotationModal({
     }));
   };
 
-  const totalCost = formData.services.reduce(
-    (sum, service) => sum + Number(service.cost || 0),
-    0,
-  );
+  const enteredTotalCheck = validateTotalQuotationAmount(formData.totalAmount);
+  const displayedTotalAmount = enteredTotalCheck.valid
+    ? enteredTotalCheck.value
+    : null;
 
   const filteredCustomers = customers.filter((customer) => {
     const q = customerSearch.trim().toLowerCase();
@@ -394,6 +510,7 @@ function CreateQuotationModal({
   const handleSubmit = async (event) => {
     event.preventDefault();
     setSubmitError("");
+    setTotalAmountError("");
     setSubmitting(true);
 
     const isAtt = formData.quotationType === "ATT";
@@ -414,17 +531,42 @@ function CreateQuotationModal({
       }
     }
 
+    let validatedTotal = undefined;
+    let normalizedServices = [];
+
+    if (!isAtt) {
+      const totalCheck = validateTotalQuotationAmount(formData.totalAmount);
+      if (!totalCheck.valid) {
+        setTotalAmountError(totalCheck.message);
+        setSubmitError(totalCheck.message);
+        toast.error(totalCheck.message);
+        setSubmitting(false);
+        return;
+      }
+      validatedTotal = totalCheck.value;
+
+      for (let i = 0; i < formData.services.length; i++) {
+        const service = formData.services[i];
+        const costCheck = validateOptionalServiceCost(service.cost, i);
+        if (!costCheck.valid) {
+          setSubmitError(costCheck.message);
+          toast.error(costCheck.message);
+          setSubmitting(false);
+          return;
+        }
+        normalizedServices.push({
+          ...service,
+          cost: costCheck.value,
+          paymentBasis: service.paymentBasis || undefined,
+          location: service.location || "",
+        });
+      }
+    }
+
     const quotationData = {
       ...formData,
-      totalAmount: totalCost,
-      services: isAtt
-        ? []
-        : formData.services.map((service) => ({
-            ...service,
-            cost: Number(service.cost),
-            paymentBasis: service.paymentBasis || undefined,
-            location: service.location || "",
-          })),
+      ...(isAtt ? {} : { totalAmount: validatedTotal }),
+      services: isAtt ? [] : normalizedServices,
       treatments: isAtt
         ? formData.treatments.map((t) => ({
             typeOfTreatment:
@@ -436,6 +578,10 @@ function CreateQuotationModal({
           }))
         : [],
     };
+
+    if (isAtt) {
+      delete quotationData.totalAmount;
+    }
 
     delete quotationData.customerMode;
 
@@ -492,7 +638,11 @@ function CreateQuotationModal({
 
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-center items-start sm:items-center overflow-y-auto bg-black/40 backdrop-blur-sm p-4 sm:p-6 md:p-10">
-      <div className="bg-white rounded-xl w-full max-w-4xl p-6 max-h-[90vh] overflow-y-auto my-auto shadow-lg">
+      <div
+        className={`bg-white rounded-xl w-full ${
+          formData.quotationType === "ATT" ? "max-w-6xl" : "max-w-4xl"
+        } p-6 max-h-[90vh] overflow-y-auto my-auto shadow-lg`}
+      >
         <div className="mb-6 flex items-center justify-between">
           <h2 className="text-2xl font-bold">
             {initialQuotation ? "Edit Quotation" : "Create Quotation"}
@@ -891,9 +1041,11 @@ function CreateQuotationModal({
 
           {formData.quotationType === "ATT" ? (
             <div>
-              <div className="mb-3 flex items-center justify-between">
+              <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <label className="font-medium">Treatments & Chemicals</label>
+                  <label className="font-medium text-slate-900">
+                    Treatments & Chemicals
+                  </label>
                   <p className="text-xs text-gray-500">
                     Add chemical options and service charges for Anti-Termite treatment
                   </p>
@@ -901,7 +1053,7 @@ function CreateQuotationModal({
                 <button
                   type="button"
                   onClick={addTreatment}
-                  className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100"
+                  className="self-start rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 sm:self-auto whitespace-nowrap cursor-pointer"
                 >
                   + Add Treatment Row
                 </button>
@@ -911,78 +1063,82 @@ function CreateQuotationModal({
                 {formData.treatments.map((treatment, index) => (
                   <div
                     key={index}
-                    className="grid gap-3 rounded-lg border p-4 bg-slate-50/50 md:grid-cols-[1.4fr_0.9fr_1.4fr_1fr_1fr_auto]"
+                    className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(160px,1.9fr)_minmax(118px,0.9fr)_minmax(145px,1.6fr)_minmax(130px,1.35fr)_minmax(138px,1.05fr)_auto] lg:items-end lg:gap-2.5"
                   >
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-gray-600">
+                    <div className="flex min-w-0 flex-col sm:col-span-2 lg:col-span-1">
+                      <label className="mb-1.5 block text-xs font-medium leading-4 text-gray-600 lg:whitespace-nowrap">
                         Type Of Treatment
                       </label>
                       <input
                         type="text"
                         name="typeOfTreatment"
                         value={treatment.typeOfTreatment}
+                        title={treatment.typeOfTreatment}
                         onChange={(event) =>
                           handleTreatmentChange(index, event)
                         }
-                        className="w-full rounded-lg border p-2 bg-white text-sm"
+                        className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
                         placeholder="e.g. Anti Termite Pre-construction Treatment"
                         required
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-gray-600">
+                    <div className="flex min-w-0 flex-col">
+                      <label className="mb-1.5 block text-xs font-medium leading-4 text-gray-600 lg:whitespace-nowrap">
                         Period of Warranty
                       </label>
                       <input
                         type="text"
                         name="warrantyPeriod"
                         value={treatment.warrantyPeriod}
+                        title={treatment.warrantyPeriod}
                         onChange={(event) =>
                           handleTreatmentChange(index, event)
                         }
-                        className="w-full rounded-lg border p-2 bg-white text-sm"
+                        className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
                         placeholder="e.g. 10 Years"
                         required
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-gray-600">
+                    <div className="flex min-w-0 flex-col">
+                      <label className="mb-1.5 block text-xs font-medium leading-4 text-gray-600 lg:whitespace-nowrap">
                         Chemical Used
                       </label>
                       <input
                         type="text"
                         name="chemicalUsed"
                         value={treatment.chemicalUsed}
+                        title={treatment.chemicalUsed}
                         onChange={(event) =>
                           handleTreatmentChange(index, event)
                         }
-                        className="w-full rounded-lg border p-2 bg-white text-sm"
+                        className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
                         placeholder="e.g. Imidacloprid 30.5 % SC"
                         required
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-gray-600">
+                    <div className="flex min-w-0 flex-col">
+                      <label className="mb-1.5 block text-xs font-medium leading-4 text-gray-600 lg:whitespace-nowrap">
                         Service Charges
                       </label>
                       <input
                         type="text"
                         name="serviceCharges"
                         value={treatment.serviceCharges}
+                        title={treatment.serviceCharges}
                         onChange={(event) =>
                           handleTreatmentChange(index, event)
                         }
-                        className="w-full rounded-lg border p-2 bg-white text-sm"
+                        className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
                         placeholder="e.g. Rs. 65/-- Per Sq. Mtr."
                         required
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-xs font-medium text-gray-600">
+                    <div className="flex min-w-0 flex-col">
+                      <label className="mb-1.5 block text-xs font-medium leading-4 text-gray-600 lg:whitespace-nowrap">
                         Payment Basis
                       </label>
                       <select
@@ -991,7 +1147,7 @@ function CreateQuotationModal({
                         onChange={(event) =>
                           handleTreatmentChange(index, event)
                         }
-                        className="w-full rounded-lg border p-2 bg-white text-sm"
+                        className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-sm text-slate-800 outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100"
                       >
                         <option value="">Not Specified</option>
                         {PAYMENT_BASIS_OPTIONS.map((opt) => (
@@ -1002,15 +1158,17 @@ function CreateQuotationModal({
                       </select>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => removeTreatment(index)}
-                      className="self-end rounded-lg px-3 py-2 text-sm font-medium text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
-                      disabled={formData.treatments.length === 1}
-                      aria-label={`Remove treatment ${index + 1}`}
-                    >
-                      Remove
-                    </button>
+                    <div className="flex justify-end sm:col-span-2 lg:col-span-1 lg:block">
+                      <button
+                        type="button"
+                        onClick={() => removeTreatment(index)}
+                        className="inline-flex h-10 items-center justify-center rounded-lg border border-red-200 px-3 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                        disabled={formData.treatments.length === 1}
+                        aria-label={`Remove treatment ${index + 1}`}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -1085,7 +1243,7 @@ function CreateQuotationModal({
 
                     <div>
                       <label className="mb-1 block text-sm text-gray-600">
-                        Cost
+                        Cost <span className="text-xs text-gray-400">(Optional)</span>
                       </label>
                       <input
                         type="number"
@@ -1097,7 +1255,7 @@ function CreateQuotationModal({
                         className="w-full rounded-lg border p-2"
                         min="0"
                         step="0.01"
-                        required
+                        placeholder="Optional"
                       />
                     </div>
 
@@ -1192,13 +1350,60 @@ function CreateQuotationModal({
           </div>
 
           {formData.quotationType === "PC" ? (
-            <div className="rounded-lg bg-gray-50 p-4">
-              <div className="text-sm text-gray-500">
-                {formData.services.length} service
-                {formData.services.length === 1 ? "" : "s"}
-              </div>
-              <div className="mt-1 text-lg font-bold">
-                Total Cost: ₹{totalCost.toFixed(2)}
+            <div className="space-y-3 rounded-lg border border-blue-200 bg-blue-50/40 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div className="w-full sm:max-w-xs">
+                  <label
+                    htmlFor="totalAmount"
+                    className="mb-1.5 block text-sm font-semibold text-slate-800"
+                  >
+                    Total Quotation Amount (₹) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="totalAmount"
+                    type="number"
+                    name="totalAmount"
+                    value={formData.totalAmount}
+                    onChange={handleChange}
+                    onBlur={() => {
+                      const check = validateTotalQuotationAmount(formData.totalAmount);
+                      setTotalAmountError(check.valid ? "" : check.message);
+                    }}
+                    min="0.01"
+                    step="0.01"
+                    placeholder="Enter overall quotation amount"
+                    className={`w-full rounded-lg border bg-white p-2.5 text-base font-semibold outline-none focus:ring-2 ${
+                      totalAmountError
+                        ? "border-red-400 focus:border-red-500 focus:ring-red-100"
+                        : "border-slate-300 focus:border-blue-600 focus:ring-blue-100"
+                    }`}
+                    required
+                  />
+                  {totalAmountError && (
+                    <p className="mt-1 text-xs font-medium text-red-600">
+                      {totalAmountError}
+                    </p>
+                  )}
+                  <p className="mt-1 text-xs text-slate-500">
+                    Entered manually as the authoritative quotation total. Individual service costs are optional.
+                  </p>
+                </div>
+
+                <div className="text-left sm:text-right">
+                  <div className="text-sm text-gray-500">
+                    {formData.services.length} service
+                    {formData.services.length === 1 ? "" : "s"}
+                  </div>
+                  <div className="mt-1 text-lg font-bold text-slate-900">
+                    Total Quotation Amount:{" "}
+                    {displayedTotalAmount !== null
+                      ? `₹${displayedTotalAmount.toLocaleString("en-IN", {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}`
+                      : "—"}
+                  </div>
+                </div>
               </div>
             </div>
           ) : (

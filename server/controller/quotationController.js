@@ -8,6 +8,7 @@ import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { sanitizeItemsPaymentBasis } from "../utils/paymentBasisHelper.js";
 import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
+import { getCreatedAtSortSpec } from "../utils/sortHelper.js";
 
 // ============================================================
 // HELPER
@@ -15,6 +16,112 @@ import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
 
 const populateQuotation = (query) => {
   return query.populate("customer").populate("services");
+};
+
+const MAX_QUOTATION_AMOUNT = 999999999999.99;
+
+const parseTotalQuotationAmount = (rawValue) => {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === "") {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) is required.",
+    };
+  }
+
+  const rawStr = String(rawValue).trim();
+  if (!/^-?\d+(\.\d+)?$/.test(rawStr)) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) must be a valid numeric amount.",
+    };
+  }
+
+  const num = Number(rawStr);
+  if (!Number.isFinite(num)) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) must be a valid numeric amount.",
+    };
+  }
+
+  if (num <= 0) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) must be greater than zero.",
+    };
+  }
+
+  const decimalPart = rawStr.includes(".") ? rawStr.split(".")[1] : "";
+  if (decimalPart.length > 2) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) can have at most 2 decimal places.",
+    };
+  }
+
+  if (num > MAX_QUOTATION_AMOUNT) {
+    return {
+      valid: false,
+      message: "Total Quotation Amount (₹) exceeds the maximum supported value.",
+    };
+  }
+
+  return { valid: true, value: Number(num.toFixed(2)) };
+};
+
+const sanitizeQuotationServices = (services) => {
+  if (!Array.isArray(services)) {
+    return { valid: true, items: services };
+  }
+
+  const sanitized = [];
+  for (let i = 0; i < services.length; i++) {
+    const service = services[i];
+    if (!service || typeof service !== "object") {
+      sanitized.push(service);
+      continue;
+    }
+
+    const copy = { ...service };
+    const rawCost = copy.cost !== undefined ? copy.cost : copy.amount;
+
+    if (rawCost === undefined || rawCost === null || String(rawCost).trim() === "") {
+      copy.cost = null;
+    } else {
+      const costStr = String(rawCost).trim();
+      if (!/^-?\d+(\.\d+)?$/.test(costStr)) {
+        return {
+          valid: false,
+          message: `Service #${i + 1} cost must be a valid number or left blank.`,
+        };
+      }
+      const costNum = Number(costStr);
+      if (!Number.isFinite(costNum) || costNum < 0) {
+        return {
+          valid: false,
+          message: `Service #${i + 1} cost must be a non-negative number or left blank.`,
+        };
+      }
+      const decimalPart = costStr.includes(".") ? costStr.split(".")[1] : "";
+      if (decimalPart.length > 2) {
+        return {
+          valid: false,
+          message: `Service #${i + 1} cost can have at most 2 decimal places.`,
+        };
+      }
+      if (costNum > MAX_QUOTATION_AMOUNT) {
+        return {
+          valid: false,
+          message: `Service #${i + 1} cost exceeds the maximum supported value.`,
+        };
+      }
+      copy.cost = Number(costNum.toFixed(2));
+    }
+
+    sanitized.push(copy);
+  }
+
+  return { valid: true, items: sanitized };
 };
 
 // ============================================================
@@ -28,22 +135,44 @@ export const createQuotation = async (req, res) => {
     const documentType =
       quotationType === "ATT" ? "ATT_QUOTATION" : "PC_QUOTATION";
 
-    let totalAmount = req.body.totalAmount;
-    if (
-      (totalAmount === undefined || totalAmount === null || totalAmount === "") &&
-      Array.isArray(req.body.services)
-    ) {
-      totalAmount = req.body.services.reduce(
-        (sum, s) => sum + (Number(s.cost ?? s.amount) || 0),
-        0
-      );
-    }
-
     let customerSnapshot = undefined;
     const bodyCopy = { ...req.body };
+    delete bodyCopy.totalAmount;
+
+    let validatedTotalAmount = undefined;
+    if (quotationType === "PC") {
+      const parsedTotal = parseTotalQuotationAmount(req.body.totalAmount);
+      if (!parsedTotal.valid) {
+        return res.status(400).json({
+          success: false,
+          message: parsedTotal.message,
+        });
+      }
+      validatedTotalAmount = parsedTotal.value;
+    } else if (
+      req.body.totalAmount !== undefined &&
+      req.body.totalAmount !== null &&
+      String(req.body.totalAmount).trim() !== ""
+    ) {
+      const parsedTotal = parseTotalQuotationAmount(req.body.totalAmount);
+      if (!parsedTotal.valid) {
+        return res.status(400).json({
+          success: false,
+          message: parsedTotal.message,
+        });
+      }
+      validatedTotalAmount = parsedTotal.value;
+    }
 
     if (Array.isArray(bodyCopy.services)) {
-      const sanitizedServices = sanitizeItemsPaymentBasis(bodyCopy.services);
+      const sanitizedCosts = sanitizeQuotationServices(bodyCopy.services);
+      if (!sanitizedCosts.valid) {
+        return res.status(400).json({
+          success: false,
+          message: sanitizedCosts.message,
+        });
+      }
+      const sanitizedServices = sanitizeItemsPaymentBasis(sanitizedCosts.items);
       if (!sanitizedServices.valid) {
         return res.status(400).json({
           success: false,
@@ -146,7 +275,7 @@ export const createQuotation = async (req, res) => {
       try {
         quotation = await Quotation.create({
           ...bodyCopy,
-          ...(totalAmount !== undefined && totalAmount !== null ? { totalAmount } : {}),
+          ...(validatedTotalAmount !== undefined ? { totalAmount: validatedTotalAmount } : {}),
           customerSnapshot,
           quotationType,
           quotationNumber,
@@ -186,8 +315,9 @@ export const createQuotation = async (req, res) => {
 
 export const getQuotations = async (req, res) => {
   try {
+    const sortSpec = getCreatedAtSortSpec(req?.query?.sortOrder);
     const quotations = await populateQuotation(
-      Quotation.find().sort({ createdAt: -1 }),
+      Quotation.find().sort(sortSpec),
     );
 
     return res.status(200).json({
@@ -267,9 +397,55 @@ export const getCustomerQuotations = async (req, res) => {
 
 export const updateQuotation = async (req, res) => {
   try {
+    const existingQuotation = await Quotation.findById(req.params.id);
+    if (!existingQuotation) {
+      return res.status(404).json({
+        success: false,
+        message: "Quotation not found.",
+      });
+    }
+
     const updateData = { ...req.body };
+    const effectiveType = existingQuotation.quotationType || "PC";
+
+    if (Object.hasOwn(updateData, "totalAmount")) {
+      const rawTotal = updateData.totalAmount;
+      if (effectiveType === "PC") {
+        const parsedTotal = parseTotalQuotationAmount(rawTotal);
+        if (!parsedTotal.valid) {
+          return res.status(400).json({
+            success: false,
+            message: parsedTotal.message,
+          });
+        }
+        updateData.totalAmount = parsedTotal.value;
+      } else if (
+        rawTotal === undefined ||
+        rawTotal === null ||
+        String(rawTotal).trim() === ""
+      ) {
+        delete updateData.totalAmount;
+      } else {
+        const parsedTotal = parseTotalQuotationAmount(rawTotal);
+        if (!parsedTotal.valid) {
+          return res.status(400).json({
+            success: false,
+            message: parsedTotal.message,
+          });
+        }
+        updateData.totalAmount = parsedTotal.value;
+      }
+    }
+
     if (Array.isArray(updateData.services)) {
-      const sanitizedServices = sanitizeItemsPaymentBasis(updateData.services);
+      const sanitizedCosts = sanitizeQuotationServices(updateData.services);
+      if (!sanitizedCosts.valid) {
+        return res.status(400).json({
+          success: false,
+          message: sanitizedCosts.message,
+        });
+      }
+      const sanitizedServices = sanitizeItemsPaymentBasis(sanitizedCosts.items);
       if (!sanitizedServices.valid) {
         return res.status(400).json({
           success: false,
@@ -287,23 +463,6 @@ export const updateQuotation = async (req, res) => {
         });
       }
       updateData.treatments = sanitizedTreatments.items;
-    }
-    if (
-      (updateData.totalAmount === undefined || updateData.totalAmount === null || updateData.totalAmount === "") &&
-      Array.isArray(updateData.services)
-    ) {
-      updateData.totalAmount = updateData.services.reduce(
-        (sum, s) => sum + (Number(s.cost ?? s.amount) || 0),
-        0
-      );
-    }
-
-    const existingQuotation = await Quotation.findById(req.params.id);
-    if (!existingQuotation) {
-      return res.status(404).json({
-        success: false,
-        message: "Quotation not found.",
-      });
     }
 
     // Handle customer reference and customerSnapshot

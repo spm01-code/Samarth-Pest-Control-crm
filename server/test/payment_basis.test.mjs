@@ -297,6 +297,7 @@ await test("4. Quotation & Renewal controllers validate and preserve paymentBasi
           quotationType: "PC",
           customerName: "Test",
           premises: "Pune",
+          totalAmount: 4500,
           services: [{ serviceName: "PC", frequency: "Monthly", cost: 4500, paymentBasis: "per-decade" }],
         },
       },
@@ -304,9 +305,9 @@ await test("4. Quotation & Renewal controllers validate and preserve paymentBasi
     );
     assert.equal(badQtnRes.statusCode, 400);
 
-    // Quotation update strips empty paymentBasis & accepts valid ones without changing totalAmount
+    // Quotation update strips empty paymentBasis & preserves explicit totalAmount without auto-recalculation
     Quotation.findById = (id) => {
-      const doc = { _id: id, quotationType: "PC", premises: "Pune", customerSnapshot: { fullName: "Test" } };
+      const doc = { _id: id, quotationType: "PC", premises: "Pune", totalAmount: 9500, customerSnapshot: { fullName: "Test" } };
       const q = { populate: () => q, then: (resolve) => resolve(doc) };
       return q;
     };
@@ -329,7 +330,7 @@ await test("4. Quotation & Renewal controllers validate and preserve paymentBasi
       updQtnRes
     );
     assert.equal(updQtnRes.statusCode, 200);
-    assert.equal(capturedQtnUpdate.totalAmount, 5000, "Total remains simple sum without recalculation");
+    assert.equal("totalAmount" in capturedQtnUpdate, false, "Total is not auto-recalculated when omitted");
     assert.equal(capturedQtnUpdate.services[0].paymentBasis, "per-month");
     assert.equal("paymentBasis" in capturedQtnUpdate.services[1], false);
 

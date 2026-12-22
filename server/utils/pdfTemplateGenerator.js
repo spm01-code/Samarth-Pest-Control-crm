@@ -688,27 +688,31 @@ export async function generateQuotationPdf(
     const location = sanitizePdfText(service.location || service.address || premisesText || "");
     const name = sanitizePdfText(service.serviceName || service.name || "");
     const freq = sanitizePdfText(service.frequency || "");
-    const costRaw =
-      service.amount !== undefined
-        ? String(service.amount)
-        : service.cost !== undefined
-          ? String(service.cost)
-          : "0.00";
-    const cost = sanitizePdfText(costRaw);
+    const rawCostVal =
+      service.amount !== undefined && service.amount !== null
+        ? String(service.amount).trim()
+        : service.cost !== undefined && service.cost !== null
+          ? String(service.cost).trim()
+          : "";
+    const cost = sanitizePdfText(rawCostVal);
     const paymentBasisLabel = sanitizePdfText(
       formatPaymentBasisLabel(service.paymentBasis, "")
     ).trim();
 
     let costLines;
-    if (paymentBasisLabel) {
+    if (cost && paymentBasisLabel) {
       const combinedCost = `${cost} ${paymentBasisLabel}`;
       if (fontRegular.widthOfTextAtSize(combinedCost, 9.0) <= costWidth) {
         costLines = [combinedCost];
       } else {
         costLines = [cost, paymentBasisLabel];
       }
-    } else {
+    } else if (cost) {
       costLines = [cost];
+    } else if (paymentBasisLabel) {
+      costLines = [paymentBasisLabel];
+    } else {
+      costLines = [""];
     }
 
     const locLines = wrapTextByFontMetrics(location, locWidth, fontRegular, 9);
@@ -3230,7 +3234,12 @@ export async function generateOneTimeJobPdf(
     },
     {
       key: "frequency",
-      value: sanitizePdfText(data.frequency || ""),
+      value: sanitizePdfText(
+        (typeof data.customFrequencyLabel === "string" &&
+          data.customFrequencyLabel.trim()) ||
+          data.frequency ||
+          ""
+      ),
       boldVal: false,
     },
     {

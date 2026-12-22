@@ -10,6 +10,7 @@ import { toast } from "../utils/toast";
 import { getErrorMessage } from "../utils/errorHandler";
 import TooltipCell from "../Components/TooltipCell";
 import DataTable from "../Components/DataTable";
+import SortOrderSelect from "../Components/SortOrderSelect";
 import { BASE_URL } from "../API/apiConfig";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import usePermission from "../hooks/usePermission";
@@ -30,7 +31,7 @@ function Renewals() {
   const [showBulkConfirm, setShowBulkConfirm] = useState(false);
   const [isBulkDeleting, setIsBulkDeleting] = useState(false);
 
-  const { renewals = [], loading, error } = useSelector((state) => state.renewal);
+  const { renewals = [], loading, error, sortOrder = "newest" } = useSelector((state) => state.renewal);
   const token = useSelector((state) => state.auth.token);
 
   useEffect(() => {
@@ -114,15 +115,25 @@ function Renewals() {
         </button>
       </div>
 
-      {/* Search & Bulk Actions */}
+      {/* Search, Sort & Bulk Actions */}
       <div className="bg-white rounded-xl shadow-sm p-4 mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <input
-          type="text"
-          placeholder="Search by Renewal No, Customer, Phone, or Address..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="w-full max-w-md px-4 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600 text-sm"
-        />
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1 min-w-0">
+          <input
+            type="text"
+            placeholder="Search by Renewal No, Customer, Phone, or Address..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full max-w-md px-4 py-2.5 rounded-lg border border-slate-300 bg-white outline-none focus:border-blue-600 text-sm"
+          />
+          <SortOrderSelect
+            id="renewals-sort-order"
+            value={sortOrder}
+            onChange={(nextOrder) => {
+              if (nextOrder === sortOrder) return;
+              dispatch(fetchRenewals(nextOrder));
+            }}
+          />
+        </div>
         {isAdmin && (
           <BulkSelectControls
             selectionMode={selectionMode}

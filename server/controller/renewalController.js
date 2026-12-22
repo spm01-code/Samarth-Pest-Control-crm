@@ -7,6 +7,7 @@ import { convertDocxToPdf } from "../utils/docxToPdf.js";
 import { generateDocumentNumber } from "../utils/documentNumberService.js";
 import { sanitizeItemsPaymentBasis } from "../utils/paymentBasisHelper.js";
 import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
+import { getCreatedAtSortSpec } from "../utils/sortHelper.js";
 
 const populateRenewal = (query) => {
   return query.populate("customer");
@@ -235,10 +236,11 @@ export const createRenewal = async (req, res) => {
   }
 };
 
-export const getRenewals = async (_req, res) => {
+export const getRenewals = async (req, res) => {
   try {
+    const sortSpec = getCreatedAtSortSpec(req?.query?.sortOrder);
     const renewals = await populateRenewal(
-      Renewal.find().sort({ createdAt: -1 }),
+      Renewal.find().sort(sortSpec),
     );
     res.status(200).json({ success: true, renewals });
   } catch (error) {

@@ -26,9 +26,11 @@ export const createQuotationAPI = async (
 };
 
 export const fetchQuotationsAPI = async (
-  token
+  token,
+  sortOrder = "newest"
 ) => {
-  const response = await fetch(API_URL, {
+  const normalizedOrder = sortOrder === "oldest" ? "oldest" : "newest";
+  const response = await fetch(`${API_URL}?sortOrder=${encodeURIComponent(normalizedOrder)}`, {
     headers: {
       Authorization: `Bearer ${token}`,
     },

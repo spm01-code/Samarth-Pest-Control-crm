@@ -1,13 +1,14 @@
 import { BASE_URL } from "./apiConfig";
 
 // GET ALL EMPLOYEES
-export const fetchEmployeesAPI = async (token) => {
+export const fetchEmployeesAPI = async (token, sortOrder = "newest") => {
   if (!token) {
     throw new Error("Please login to view employees");
   }
 
+  const normalizedOrder = sortOrder === "oldest" ? "oldest" : "newest";
   const res = await fetch(
-    `${BASE_URL}/employees`,
+    `${BASE_URL}/employees?sortOrder=${encodeURIComponent(normalizedOrder)}`,
     {
       headers: {
         Authorization: `Bearer ${token}`,

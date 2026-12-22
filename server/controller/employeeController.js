@@ -2,6 +2,7 @@ import Employee from "../model/employeeModel.js";
 import Attendance from "../model/attendanceModel.js";
 import Service from "../model/serviceModel.js";
 import { executeBulkDelete } from "../utils/bulkDeleteHelper.js";
+import { getCreatedAtSortSpec } from "../utils/sortHelper.js";
 
 // Create Employee
 export const createEmployee = async (req, res) => {
@@ -24,7 +25,8 @@ export const createEmployee = async (req, res) => {
 // Get All Employees
 export const getAllEmployees = async (req, res) => {
   try {
-    const employees = await Employee.find();
+    const sortSpec = getCreatedAtSortSpec(req?.query?.sortOrder);
+    const employees = await Employee.find().sort(sortSpec);
 
     res.status(200).json(employees);
   } catch (error) {

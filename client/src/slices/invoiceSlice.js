@@ -5,6 +5,7 @@ import {
 
 import {
   createInvoiceAPI,
+  generateNextInvoiceAPI,
   fetchInvoicesAPI,
   fetchInvoiceByIdAPI,
   updateInvoiceAPI,
@@ -40,13 +41,20 @@ export const createInvoice =
 // Get All Invoices
 // =====================
 
+const normalizeSortArg = (arg, fallback = "newest") => {
+  const raw = typeof arg === "string" ? arg : arg?.sortOrder;
+  if (raw === "oldest" || raw === "newest") return raw;
+  return fallback === "oldest" ? "oldest" : "newest";
+};
+
 export const fetchInvoices =
   createAsyncThunk(
     "invoice/fetchInvoices",
-    async (_, thunkAPI) => {
+    async (arg, thunkAPI) => {
       try {
+        const sortOrder = normalizeSortArg(arg, thunkAPI.getState().invoice?.sortOrder);
         return await withFreshToken(thunkAPI, (token) =>
-          fetchInvoicesAPI(token)
+          fetchInvoicesAPI(token, sortOrder)
         );
       } catch (error) {
         return thunkAPI.rejectWithValue(
@@ -128,6 +136,23 @@ export const deleteInvoice =
   );
 
 // =====================
+// Generate Next Invoice
+// =====================
+
+export const generateNextInvoice = createAsyncThunk(
+  "invoice/generateNextInvoice",
+  async ({ sourceInvoiceId, payload }, thunkAPI) => {
+    try {
+      return await withFreshToken(thunkAPI, (token) =>
+        generateNextInvoiceAPI(sourceInvoiceId, payload, token)
+      );
+    } catch (error) {
+      return thunkAPI.rejectWithValue(error.message);
+    }
+  }
+);
+
+// =====================
 // Bulk Delete Invoices
 // =====================
 
@@ -150,6 +175,10 @@ const invoiceSlice = createSlice({
   initialState: {
     invoices: [],
     invoice: null,
+    generatedFrom: null,
+    generatedInvoices: [],
+    sortOrder: "newest",
+    activeListRequestId: null,
     loading: false,
     error: null,
   },
@@ -163,6 +192,8 @@ const invoiceSlice = createSlice({
       state
     ) => {
       state.invoice = null;
+      state.generatedFrom = null;
+      state.generatedInvoices = [];
     },
   },
 
@@ -186,9 +217,11 @@ const invoiceSlice = createSlice({
         (state, action) => {
           state.loading = false;
 
-          state.invoices.unshift(
-            action.payload.invoice
-          );
+          if (state.sortOrder === "oldest") {
+            state.invoices.push(action.payload.invoice);
+          } else {
+            state.invoices.unshift(action.payload.invoice);
+          }
         }
       )
 
@@ -206,15 +239,20 @@ const invoiceSlice = createSlice({
 
       .addCase(
         fetchInvoices.pending,
-        (state) => {
+        (state, action) => {
           state.loading = true;
           state.error = null;
+          state.activeListRequestId = action.meta.requestId;
+          state.sortOrder = normalizeSortArg(action.meta.arg, state.sortOrder);
         }
       )
 
       .addCase(
         fetchInvoices.fulfilled,
         (state, action) => {
+          if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+            return;
+          }
           state.loading = false;
           state.invoices =
             action.payload.invoices;
@@ -224,6 +262,9 @@ const invoiceSlice = createSlice({
       .addCase(
         fetchInvoices.rejected,
         (state, action) => {
+          if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+            return;
+          }
           state.loading = false;
           state.error = action.payload;
         }
@@ -238,6 +279,8 @@ const invoiceSlice = createSlice({
         (state) => {
           state.loading = true;
           state.error = null;
+          state.generatedFrom = null;
+          state.generatedInvoices = [];
         }
       )
 
@@ -247,6 +290,44 @@ const invoiceSlice = createSlice({
           state.loading = false;
           state.invoice =
             action.payload.invoice;
+          state.generatedFrom =
+            action.payload.generatedFrom || null;
+          state.generatedInvoices = Array.isArray(action.payload.generatedInvoices)
+            ? action.payload.generatedInvoices
+            : [];
+        }
+      )
+
+      .addCase(
+        generateNextInvoice.pending,
+        (state) => {
+          state.error = null;
+        }
+      )
+
+      .addCase(
+        generateNextInvoice.fulfilled,
+        (state, action) => {
+          const newInvoice = action.payload?.invoice;
+          if (newInvoice?._id) {
+            const exists = state.invoices.some(
+              (inv) => String(inv._id) === String(newInvoice._id)
+            );
+            if (!exists) {
+              if (state.sortOrder === "oldest") {
+                state.invoices.push(newInvoice);
+              } else {
+                state.invoices.unshift(newInvoice);
+              }
+            }
+          }
+        }
+      )
+
+      .addCase(
+        generateNextInvoice.rejected,
+        (state, action) => {
+          state.error = action.payload;
         }
       )
 
@@ -255,6 +336,8 @@ const invoiceSlice = createSlice({
         (state, action) => {
           state.loading = false;
           state.error = action.payload;
+          state.generatedFrom = null;
+          state.generatedInvoices = [];
         }
       )
 

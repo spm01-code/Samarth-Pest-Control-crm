@@ -40,6 +40,7 @@ function CreateServiceModal({
     serviceName: "",
     desc: "",
     frequency: initialFrequency || "monthly",
+    customFrequencyLabel: "",
     serviceDate: "",
     upcomingServiceDates: [],
     address: initialCustomer?.address || "",
@@ -114,7 +115,15 @@ function CreateServiceModal({
       delete payload.desc;
       delete payload.remark;
       delete payload.paymentDetails;
+
+      const trimmedCustomFreq = (formData.customFrequencyLabel || "").trim();
+      if (trimmedCustomFreq.length > 100) {
+        toast.error("Custom Service Frequency (For Document) cannot exceed 100 characters");
+        return;
+      }
+      payload.customFrequencyLabel = trimmedCustomFreq;
     } else {
+      delete payload.customFrequencyLabel;
       if (!payload.customer) {
         toast.error("Please select a registered customer for this service");
         return;
@@ -595,6 +604,24 @@ function CreateServiceModal({
                     onChange={handleChange}
                     className="w-full border rounded-xl p-3 bg-white"
                   />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block mb-2 font-medium text-sm">
+                    Custom Service Frequency (For Document){" "}
+                    <span className="text-xs font-normal text-slate-500">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    name="customFrequencyLabel"
+                    maxLength={100}
+                    placeholder="e.g. As per requirement, Special treatment – 2 visits"
+                    value={formData.customFrequencyLabel}
+                    onChange={handleChange}
+                    className="w-full border rounded-xl p-3 bg-white"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Leave blank to display &ldquo;One Time Job&rdquo; in generated documents. System frequency always remains One Time Job.
+                  </p>
                 </div>
               </div>
             </div>

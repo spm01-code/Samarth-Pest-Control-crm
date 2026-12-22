@@ -364,6 +364,28 @@ const invoiceSchema = new mongoose.Schema(
       required: false,
     },
 
+    // =====================
+    // Invoice Generation Lineage (Manual Copy)
+    // =====================
+
+    generatedFromInvoice: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Invoice",
+      default: null,
+      index: true,
+    },
+
+    generationType: {
+      type: String,
+      enum: ["ORIGINAL", "MANUAL_COPY"],
+      default: "ORIGINAL",
+    },
+
+    generationRequestId: {
+      type: String,
+      trim: true,
+    },
+
     importMeta: {
       batchId: { type: String, index: true },
       sourceJobNo: { type: String, trim: true },
@@ -384,6 +406,21 @@ invoiceSchema.index(
     name: INVOICE_PARTIAL_INDEX_NAME,
     unique: true,
     partialFilterExpression: { isDeleted: false },
+  },
+);
+
+// Enforce database-level idempotency across multiple Node.js instances for
+// manual invoice generation requests while remaining fully compatible with
+// legacy invoices that omit `generationRequestId`.
+invoiceSchema.index(
+  { generationRequestId: 1 },
+  {
+    name: "generationRequestId_active_unique",
+    unique: true,
+    partialFilterExpression: {
+      isDeleted: false,
+      generationRequestId: { $type: "string", $gt: "" },
+    },
   },
 );
 

@@ -370,12 +370,16 @@ export const formatCleanAmountInWords = (rawWords, amount) => {
   return `RUPEES ${words.toUpperCase()} ONLY`;
 };
 
-export const numberToWords = (amount) => {
+/**
+ * Shared INR amount-to-words converter supporting rupees and paise.
+ * Returns Title Case words without "Rupees"/"Only" wrapper.
+ */
+export const amountToWordsCore = (amount) => {
   const ones = [
-    "", "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE",
-    "TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN", "EIGHTEEN", "NINETEEN",
+    "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+    "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen",
   ];
-  const tens = ["", "", "TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGHTY", "NINETY"];
+  const tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
 
   const convertBelowHundred = (number) => {
     if (number < 20) return ones[number];
@@ -388,37 +392,51 @@ export const numberToWords = (amount) => {
     const hundred = Math.floor(number / 100);
     const rest = number % 100;
     if (hundred && rest) {
-      return `${ones[hundred]} HUNDRED ${convertBelowHundred(rest)}`;
+      return `${ones[hundred]} Hundred ${convertBelowHundred(rest)}`;
     }
     if (hundred) {
-      return `${ones[hundred]} HUNDRED`;
+      return `${ones[hundred]} Hundred`;
     }
     return convertBelowHundred(rest);
   };
 
-  const cleanAmount = Number(amount) || 0;
-  const rupees = Math.floor(cleanAmount);
-  const paise = Math.round((cleanAmount - rupees) * 100);
+  const convertInteger = (n) => {
+    if (n === 0) return "";
+    const crore = Math.floor(n / 10000000);
+    const lakh = Math.floor((n % 10000000) / 100000);
+    const thousand = Math.floor((n % 100000) / 1000);
+    const rest = n % 1000;
 
-  if (cleanAmount === 0) return "RUPEES ZERO ONLY";
+    let words = "";
+    if (crore) {
+      words += `${crore >= 1000 ? convertInteger(crore) : convertBelowThousand(crore)} Crore `;
+    }
+    if (lakh) words += `${convertBelowThousand(lakh)} Lakh `;
+    if (thousand) words += `${convertBelowThousand(thousand)} Thousand `;
+    if (rest) words += convertBelowThousand(rest);
+    return words.trim();
+  };
 
-  const crore = Math.floor(rupees / 10000000);
-  const lakh = Math.floor((rupees % 10000000) / 100000);
-  const thousand = Math.floor((rupees % 100000) / 1000);
-  const rest = rupees % 1000;
+  const numeric = Number(amount);
+  if (!Number.isFinite(numeric) || numeric <= 0) return "Zero";
 
-  let words = "";
-  if (crore) words += `${convertBelowThousand(crore)} CRORE `;
-  if (lakh) words += `${convertBelowThousand(lakh)} LAKH `;
-  if (thousand) words += `${convertBelowThousand(thousand)} THOUSAND `;
-  if (rest) words += convertBelowThousand(rest);
-
-  let result = `RUPEES ${words.trim()}`;
-  if (paise > 0) {
-    result += ` AND PAISA ${convertBelowHundred(paise)}`;
+  const rounded = Math.round((numeric + Number.EPSILON) * 100) / 100;
+  let rupees = Math.floor(rounded);
+  let paise = Math.round((rounded - rupees) * 100);
+  if (paise === 100) {
+    rupees += 1;
+    paise = 0;
   }
-  result += " ONLY";
-  return result;
+
+  const rupeeWords = rupees > 0 ? convertInteger(rupees) : "Zero";
+  if (paise > 0) {
+    return `${rupeeWords} And Paisa ${convertBelowHundred(paise)}`;
+  }
+  return rupeeWords;
+};
+
+export const numberToWords = (amount) => {
+  return `RUPEES ${amountToWordsCore(amount).toUpperCase()} ONLY`;
 };
 
 const resolveTemplatePath = (template) => {
@@ -1117,13 +1135,23 @@ const buildInvoiceServices = (invoice) => {
     });
   }
 
-  if (Array.isArray(invoice?.services) && invoice.services.length > 0) {
-    return invoice.services.map((service, index) => {
+  const hasLinkedServices =
+    Array.isArray(invoice?.services) && invoice.services.length > 0;
+  const hasCustomServices =
+    Array.isArray(invoice?.customServices) && invoice.customServices.length > 0;
+
+  if (hasLinkedServices || hasCustomServices) {
+    const combined = [
+      ...(hasLinkedServices ? invoice.services : []),
+      ...(hasCustomServices ? invoice.customServices : []),
+    ];
+    return combined.map((service, index) => {
       const premisesTreated = firstNonPlaceholderValue(
         invoice?.premisesTreated,
         service?.premisesTreated,
         service?.address,
         service?.location,
+        invoice?.customerSnapshot?.address,
         invoice?.customer?.address,
         "",
       );
@@ -1131,6 +1159,7 @@ const buildInvoiceServices = (invoice) => {
         service?.address,
         service?.location,
         invoice?.premisesTreated,
+        invoice?.customerSnapshot?.address,
         invoice?.customer?.address,
         "",
       );
@@ -1145,7 +1174,11 @@ const buildInvoiceServices = (invoice) => {
         nextServiceDate: formatDate(service?.nextServiceDate),
         address,
         location: address,
-        frequency: service?.frequency || "",
+        frequency:
+          (typeof service?.customFrequencyLabel === "string" &&
+            service.customFrequencyLabel.trim()) ||
+          service?.frequency ||
+          "",
         status: service?.status || "",
         premisesTreated,
         treatmentType: service?.serviceName || invoice?.treatmentType || "",
@@ -1213,14 +1246,24 @@ const buildInvoiceTreatments = (invoice) => {
     });
   }
 
-  if (Array.isArray(invoice?.services) && invoice.services.length > 0) {
-    return invoice.services.map((service, index) => ({
+  const hasLinkedServices =
+    Array.isArray(invoice?.services) && invoice.services.length > 0;
+  const hasCustomServices =
+    Array.isArray(invoice?.customServices) && invoice.customServices.length > 0;
+
+  if (hasLinkedServices || hasCustomServices) {
+    const combined = [
+      ...(hasLinkedServices ? invoice.services : []),
+      ...(hasCustomServices ? invoice.customServices : []),
+    ];
+    return combined.map((service, index) => ({
       treatmentNumber: String(index + 1),
       premisesTreated: firstNonPlaceholderValue(
         invoice?.premisesTreated,
         service?.premisesTreated,
         service?.address,
         service?.location,
+        invoice?.customerSnapshot?.address,
         invoice?.customer?.address,
         "",
       ),
@@ -1230,7 +1273,11 @@ const buildInvoiceTreatments = (invoice) => {
       paymentBasis: formatPaymentBasisLabel(service?.paymentBasis, ""),
       serviceDate: formatDate(service?.serviceDate),
       nextServiceDate: formatDate(service?.nextServiceDate),
-      frequency: service?.frequency || "",
+      frequency:
+        (typeof service?.customFrequencyLabel === "string" &&
+          service.customFrequencyLabel.trim()) ||
+        service?.frequency ||
+        "",
       status: service?.status || "",
     }));
   }
@@ -1267,37 +1314,50 @@ const buildQuotationServices = (quotation) => {
     return [];
   }
 
-  return quotation.services.map((service, index) => ({
-    serviceNumber: String(index + 1),
+  return quotation.services.map((service, index) => {
+    const rawCost = firstValue(
+      service?.amount,
+      service?.serviceCost,
+      service?.cost,
+    );
+    const cleanRawCost =
+      typeof rawCost === "string" ? rawCost.replace(/,/g, "").trim() : rawCost;
+    const hasExplicitCost =
+      cleanRawCost !== "" &&
+      cleanRawCost !== null &&
+      cleanRawCost !== undefined &&
+      Number.isFinite(Number(cleanRawCost));
 
-    location: firstNonPlaceholderValue(
-      service?.location,
-      service?.address,
-      service?.premisesTreated,
-      quotation?.premisesTreated,
-      quotation?.premises,
-      quotation?.customer?.address,
-      "",
-    ),
+    return {
+      serviceNumber: String(index + 1),
 
-    serviceName: firstValue(service?.serviceName, service?.name),
+      location: firstNonPlaceholderValue(
+        service?.location,
+        service?.address,
+        service?.premisesTreated,
+        quotation?.premisesTreated,
+        quotation?.premises,
+        quotation?.customer?.address,
+        "",
+      ),
 
-    frequency: firstValue(service?.frequency),
+      serviceName: firstValue(service?.serviceName, service?.name),
 
-    amount: formatAmount(
-      firstValue(service?.amount, service?.serviceCost, service?.cost),
-    ),
+      frequency: firstValue(service?.frequency),
 
-    paymentBasis: formatPaymentBasisLabel(service?.paymentBasis, ""),
+      amount: hasExplicitCost ? formatAmount(rawCost) : "",
 
-    description: firstValue(service?.desc, service?.description),
+      paymentBasis: formatPaymentBasisLabel(service?.paymentBasis, ""),
 
-    serviceDate: formatDate(service?.serviceDate),
+      description: firstValue(service?.desc, service?.description),
 
-    nextServiceDate: formatDate(service?.nextServiceDate),
+      serviceDate: formatDate(service?.serviceDate),
 
-    status: service?.status || "",
-  }));
+      nextServiceDate: formatDate(service?.nextServiceDate),
+
+      status: service?.status || "",
+    };
+  });
 };
 
 // ============================================================
@@ -1342,6 +1402,9 @@ const buildRenewalServices = (renewal) => {
     );
 
     const frequency = firstValue(
+      typeof service?.customFrequencyLabel === "string"
+        ? service.customFrequencyLabel.trim()
+        : "",
       service?.frequency,
       service?.serviceFrequency,
       service?.periodicity,
@@ -2543,7 +2606,8 @@ export const generateOneTimeJobDocx = async (service) => {
     const clientSignature3 = firstValue(occ3?.clientSignature, "");
     const paymentDetails3 = firstValue(occ3?.paymentDetails, "");
 
-    // Frequency formatting
+    // Frequency formatting (system frequency always remains One Time Job;
+    // customFrequencyLabel overrides only the document display value)
     const rawFreq = String(service.frequency || "One Time Job").trim();
     const rawLower = rawFreq.toLowerCase();
     const formattedFrequency =
@@ -2562,6 +2626,11 @@ export const generateOneTimeJobDocx = async (service) => {
           rawLower === "yearly 3 services"
         ? "Yearly 3 services"
         : rawFreq.charAt(0).toUpperCase() + rawFreq.slice(1);
+    const customFrequencyLabel =
+      typeof service.customFrequencyLabel === "string"
+        ? service.customFrequencyLabel.trim()
+        : "";
+    const documentFrequency = customFrequencyLabel || formattedFrequency;
 
     const data = {
       ...companyData,
@@ -2618,7 +2687,9 @@ export const generateOneTimeJobDocx = async (service) => {
 
       locationOfPest: firstValue(service.locationOfPest, ""),
 
-      frequency: formattedFrequency,
+      frequency: documentFrequency,
+      systemFrequency: formattedFrequency,
+      customFrequencyLabel,
 
       serviceCharges: formatAmount(service.amount),
 

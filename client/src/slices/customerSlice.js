@@ -24,12 +24,21 @@ export const fetchCustomerById = createAsyncThunk(
   }
 );
 
+const normalizeSortArg = (arg, fallback = "newest") => {
+  const raw = typeof arg === "string" ? arg : arg?.sortOrder;
+  if (raw === "oldest" || raw === "newest") return raw;
+  return fallback === "oldest" ? "oldest" : "newest";
+};
+
 // GET ALL CUSTOMERS
 export const fetchCustomers = createAsyncThunk(
   "customer/fetchCustomers",
-  async (_, thunkAPI) => {
+  async (arg, thunkAPI) => {
     try {
-      return await withFreshToken(thunkAPI, getCustomers);
+      const sortOrder = normalizeSortArg(arg, thunkAPI.getState().customer?.sortOrder);
+      return await withFreshToken(thunkAPI, (token) =>
+        getCustomers(token, sortOrder)
+      );
     } catch (error) {
       return thunkAPI.rejectWithValue(error.message);
     }
@@ -100,6 +109,8 @@ const customerSlice = createSlice({
   initialState: {
     customers: [],
     selectedCustomer: null,
+    sortOrder: "newest",
+    activeListRequestId: null,
     loading: false,
     error: null,
   },
@@ -114,12 +125,17 @@ const customerSlice = createSlice({
     builder
 
       // FETCH ALL CUSTOMERS
-      .addCase(fetchCustomers.pending, (state) => {
+      .addCase(fetchCustomers.pending, (state, action) => {
         state.loading = true;
         state.error = null;
+        state.activeListRequestId = action.meta.requestId;
+        state.sortOrder = normalizeSortArg(action.meta.arg, state.sortOrder);
       })
 
       .addCase(fetchCustomers.fulfilled, (state, action) => {
+        if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+          return;
+        }
         state.loading = false;
 
         state.customers = Array.isArray(action.payload)
@@ -130,6 +146,9 @@ const customerSlice = createSlice({
       })
 
       .addCase(fetchCustomers.rejected, (state, action) => {
+        if (state.activeListRequestId && state.activeListRequestId !== action.meta.requestId) {
+          return;
+        }
         state.loading = false;
         state.customers = [];
         state.error = action.payload;
@@ -161,7 +180,11 @@ const customerSlice = createSlice({
         const customer =
           action.payload.customer || action.payload;
 
-        state.customers.unshift(customer);
+        if (state.sortOrder === "oldest") {
+          state.customers.push(customer);
+        } else {
+          state.customers.unshift(customer);
+        }
       })
 
       // UPDATE CUSTOMER

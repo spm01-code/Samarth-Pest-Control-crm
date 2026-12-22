@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { fetchPackages, deletePackage } from "../slices/packageSlice";
+import { fetchPackages, deletePackage, setPackageSortOrder } from "../slices/packageSlice";
 import CreatePackageModal from "../Components/CreatePackageModal";
 import EditPackageModal from "../Components/EditPackageModal";
 import DataTable from "../Components/DataTable";
 import TooltipCell from "../Components/TooltipCell";
+import SortOrderSelect from "../Components/SortOrderSelect";
 import usePermission from "../hooks/usePermission";
 import { formatDateOnly as formatDate } from "../utils/dateUtils";
 import { toast } from "../utils/toast";
@@ -31,7 +32,7 @@ function Packages() {
   const navigate = useNavigate();
   const { isAdmin } = usePermission();
 
-  const { list: packages, pagination, loading, error } = useSelector(
+  const { list: packages, pagination, sortOrder = "newest", loading, error } = useSelector(
     (state) => state.package,
   );
 
@@ -45,7 +46,7 @@ function Packages() {
   const [packageToDelete, setPackageToDelete] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const loadPackages = (overridePage = page) => {
+  const loadPackages = (overridePage = page, overrideSortOrder = sortOrder) => {
     dispatch(
       fetchPackages({
         search: searchTerm.trim(),
@@ -54,17 +55,18 @@ function Packages() {
           statusFilter === "Archived" ? "true" : String(includeArchived),
         page: overridePage,
         limit: 25,
+        sortOrder: overrideSortOrder,
       }),
     );
   };
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      loadPackages(page);
+      loadPackages(page, sortOrder);
     }, 200);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchTerm, statusFilter, includeArchived, page]);
+  }, [searchTerm, statusFilter, includeArchived, page, sortOrder]);
 
   const handleConfirmDelete = async () => {
     if (!packageToDelete || isDeleting) return;
@@ -135,18 +137,29 @@ function Packages() {
             />
           </div>
 
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={includeArchived}
-              onChange={(e) => {
-                setIncludeArchived(e.target.checked);
+          <div className="flex flex-wrap items-center justify-between md:justify-end gap-4">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600 cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={includeArchived}
+                onChange={(e) => {
+                  setIncludeArchived(e.target.checked);
+                  setPage(1);
+                }}
+                className="w-4 h-4 rounded border-slate-300 text-blue-600"
+              />
+              Show Archived Packages
+            </label>
+            <SortOrderSelect
+              id="packages-sort-order"
+              value={sortOrder}
+              onChange={(nextOrder) => {
+                if (nextOrder === sortOrder) return;
+                dispatch(setPackageSortOrder(nextOrder));
                 setPage(1);
               }}
-              className="w-4 h-4 rounded border-slate-300 text-blue-600"
             />
-            Show Archived Packages
-          </label>
+          </div>
         </div>
 
         {/* Status Chips */}

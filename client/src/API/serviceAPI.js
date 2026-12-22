@@ -14,8 +14,9 @@ const getHeaders = (token) => {
 };
 
 // Get All Services
-export const fetchServicesAPI = async (token) => {
-  const response = await fetch(API_URL, {
+export const fetchServicesAPI = async (token, sortOrder = "newest") => {
+  const normalizedOrder = sortOrder === "oldest" ? "oldest" : "newest";
+  const response = await fetch(`${API_URL}?sortOrder=${encodeURIComponent(normalizedOrder)}`, {
     method: "GET",
     headers: getHeaders(token),
   });
